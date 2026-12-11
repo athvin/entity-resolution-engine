@@ -12,7 +12,7 @@
 //! `tests/pg_e2e.rs` (the queue directly) and `tests/pg_http.rs` (the queue
 //! through the HTTP surface), both behind `ER_TEST_PG_DSN`.
 
-use tokio_postgres::{Client, Error as PgError};
+use tokio_postgres::{Client, Error as PgError, GenericClient};
 
 use crate::Job;
 
@@ -579,7 +579,7 @@ pub async fn fail_or_retry(
 ///
 /// # Errors
 /// Propagates the update error.
-pub async fn mark(client: &Client, job_id: &str, state: &str) -> Result<(), PgError> {
+pub async fn mark(client: &impl GenericClient, job_id: &str, state: &str) -> Result<(), PgError> {
     er_entities::job::update::mark(client, state, job_id).await?;
     Ok(())
 }
@@ -591,7 +591,11 @@ pub async fn mark(client: &Client, job_id: &str, state: &str) -> Result<(), PgEr
 ///
 /// # Errors
 /// Propagates the update error.
-pub async fn resume_job(client: &Client, org_id: &str, job_id: &str) -> Result<bool, PgError> {
+pub async fn resume_job(
+    client: &impl GenericClient,
+    org_id: &str,
+    job_id: &str,
+) -> Result<bool, PgError> {
     let n = er_entities::job::update::resume(client, org_id, job_id).await?;
     Ok(n == 1)
 }
@@ -1439,7 +1443,7 @@ pub async fn create_dataset_byo(
 /// # Errors
 /// Propagates the update error.
 pub async fn set_dataset_state(
-    client: &Client,
+    client: &impl GenericClient,
     org_id: &str,
     name: &str,
     new_state: &str,
@@ -1450,18 +1454,19 @@ pub async fn set_dataset_state(
     Ok(n == 1)
 }
 
-/// Set a dataset's human label (the routing `name` never changes).
+/// Set the human label and report whether the dataset row existed.
 ///
 /// # Errors
 /// Propagates the update error.
 pub async fn set_dataset_display_name(
-    client: &Client,
+    client: &impl GenericClient,
     org_id: &str,
     name: &str,
     display_name: Option<&str>,
-) -> Result<(), PgError> {
-    er_entities::dataset::update::set_display_name(client, display_name, org_id, name).await?;
-    Ok(())
+) -> Result<bool, PgError> {
+    let count =
+        er_entities::dataset::update::set_display_name(client, display_name, org_id, name).await?;
+    Ok(count == 1)
 }
 
 /// A config-version list row (`configsvc.py` list — no `yaml` body).

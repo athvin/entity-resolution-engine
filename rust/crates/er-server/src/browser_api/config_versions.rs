@@ -2,15 +2,16 @@
 
 use axum::body::to_bytes;
 use axum::extract::{DefaultBodyLimit, Extension, Path, State, rejection::JsonRejection};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get, routing::post};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::ai_settings::assistant_access;
-use super::dataset_setup::dataset_writer;
+use super::dataset_setup::dataset_write;
 use super::{Workspace, dataset_principal, not_found, require_same_origin};
+use crate::web_mutation_audit::ImpersonatedMutation;
 use crate::web_session::Refusal;
 use crate::{AppState, ConfigDraftCreated, ConfigIn, Role, pg};
 
@@ -89,7 +90,15 @@ async fn create(
     headers: HeaderMap,
     body: Result<Json<ConfigIn>, JsonRejection>,
 ) -> Result<Response, Refusal> {
-    let principal = dataset_writer(&web, &state, &path, &headers).await?;
+    let (principal, audit) = dataset_write(
+        &web,
+        &state,
+        &path,
+        &headers,
+        Method::POST,
+        "/config/versions",
+    )
+    .await?;
     let invalid = || {
         Refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -101,12 +110,15 @@ async fn create(
     if !(1..=MAX_YAML_UNITS).contains(&input.yaml.encode_utf16().count()) {
         return Err(invalid());
     }
-    config_response(
-        crate::create_config_version(principal, state, path, Json(input))
-            .await
-            .into_response(),
+    let Path((org, ds)) = path;
+    let response = config_response(
+        crate::save_config_version(&principal, &state, org, &ds, input, audit.as_ref()).await,
     )
-    .await
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 async fn publish(
@@ -116,13 +128,31 @@ async fn publish(
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
     let dataset = (org, ds);
-    let principal = dataset_writer(&web, &state, &dataset, &headers).await?;
-    config_response(
-        crate::publish_config_version(principal, state, Path((dataset.0, dataset.1, version)))
-            .await
-            .into_response(),
+    let (principal, audit) = dataset_write(
+        &web,
+        &state,
+        &dataset,
+        &headers,
+        Method::POST,
+        &format!("/config/versions/{version}/publish"),
     )
-    .await
+    .await?;
+    let response = config_response(
+        crate::publish_config_with_audit(
+            principal,
+            state.0,
+            dataset.0,
+            dataset.1,
+            version,
+            audit.as_ref(),
+        )
+        .await,
+    )
+    .await?;
+    if audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
+    Ok(response)
 }
 
 #[derive(Serialize)]
@@ -174,6 +204,16 @@ async fn starter(
         Ok(proposal) => proposal,
         Err(response) => return Err(config_refusal(*response).await),
     };
+    if let Some(audit) = ImpersonatedMutation::for_dataset_post(
+        &access.actor,
+        &org,
+        &ds,
+        "/config/starter",
+        &headers,
+    ) {
+        audit.record(&client).await?;
+        ImpersonatedMutation::log_success();
+    }
     let yaml = crate::config_assist::overlay_starter(&current, &proposal.yaml).map_err(|why| {
         tracing::error!(
             line = why.location().map(|location| location.line()),
@@ -194,7 +234,15 @@ async fn starter(
     let config_hash = crate::config_hash(&config);
 
     let target = (org, ds);
-    let principal = dataset_writer(&web, &state, &target, &headers).await?;
+    let (principal, draft_audit) = dataset_write(
+        &web,
+        &state,
+        &target,
+        &headers,
+        Method::POST,
+        "/config/versions",
+    )
+    .await?;
     pg::set_actor(&client, &principal.actor).await?;
     let tx = client.transaction().await?;
     // Use the same dataset lock as publication. The model saw mappings from
@@ -220,7 +268,13 @@ async fn starter(
         &principal.actor,
     )
     .await?;
+    if let Some(audit) = &draft_audit {
+        audit.record(&tx).await?;
+    }
     tx.commit().await?;
+    if draft_audit.is_some() {
+        ImpersonatedMutation::log_success();
+    }
     Ok((
         StatusCode::CREATED,
         Json(StarterDraft {

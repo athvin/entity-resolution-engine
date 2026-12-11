@@ -1,6 +1,6 @@
 //! The successful mutation event retained when staff act within a workspace.
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use er_entities::erweb::{audit, sessions};
 use er_ids::{IdFactory, UlidFactory};
 use serde_json::json;
@@ -14,6 +14,7 @@ pub(crate) struct ImpersonatedMutation {
     org: String,
     role: String,
     trace_id: Option<String>,
+    method: Method,
     path: String,
 }
 
@@ -23,6 +24,22 @@ impl ImpersonatedMutation {
         org: &str,
         ds: &str,
         suffix: &str,
+        headers: &HeaderMap,
+    ) -> Option<Self> {
+        Self::for_workspace(
+            session,
+            org,
+            Method::POST,
+            format!("/v1/orgs/{org}/datasets/{ds}{suffix}"),
+            headers,
+        )
+    }
+
+    pub(crate) fn for_workspace(
+        session: &sessions::read::IdentityRow,
+        org: &str,
+        method: Method,
+        path: String,
         headers: &HeaderMap,
     ) -> Option<Self> {
         if !session.super_admin || session.acting_org.as_deref() != Some(org) {
@@ -39,7 +56,8 @@ impl ImpersonatedMutation {
             org: org.to_owned(),
             role,
             trace_id,
-            path: format!("/v1/orgs/{org}/datasets/{ds}{suffix}"),
+            method,
+            path,
         })
     }
 
@@ -55,7 +73,7 @@ impl ImpersonatedMutation {
             &self.role,
             true,
             ACTION,
-            &json!({ "method": "POST", "path": self.path }),
+            &json!({ "method": self.method.as_str(), "path": self.path }),
             self.trace_id.as_deref(),
             Some(&self.session_id),
         )

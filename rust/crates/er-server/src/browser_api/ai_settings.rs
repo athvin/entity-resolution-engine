@@ -195,6 +195,7 @@ async fn read(
 
 pub(super) struct AssistantAccess {
     pub principal: Principal,
+    pub actor: er_entities::erweb::sessions::read::IdentityRow,
     pub org_id: String,
     pub dataset_id: String,
     pub provider: ai_review::Deployment,
@@ -244,6 +245,7 @@ pub(super) async fn assistant_access(
         })?;
     Ok(AssistantAccess {
         principal: access.principal,
+        actor: access.identity.actor,
         org_id: access.org_id,
         dataset_id,
         provider,

@@ -369,4 +369,103 @@ async fn signed_dataset_lifecycle_reuses_the_customer_operation_and_commits_once
         assert_eq!(response.0, StatusCode::OK, "{response:?}");
         assert_eq!(response.1["state"], state);
     }
+    verify_staff_audit(&web, &client, &default).await;
+}
+
+async fn verify_staff_audit(web: &Router, client: &tokio_postgres::Client, default: &str) {
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin)
+         VALUES ('staff','staff@example.test','Staff',true);",
+        )
+        .await
+        .unwrap();
+    client.execute(
+        "INSERT INTO erweb.sessions
+         (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
+         VALUES ('staff-session','staff',$1,now()+interval '1 hour','alpha','admin',now()+interval '30 minutes');",
+        &[&pg::hash_secret("staff")],
+    ).await.unwrap();
+
+    let suspended = format!("{default}/suspend");
+    let resumed = format!("{default}/resume");
+    let create = json!({"name":"staff-created"});
+    let rename = json!({"display_name":"Staff label"});
+    client.batch_execute(
+        "CREATE FUNCTION erweb.fixture_refuse_staff_event() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'fixture staff audit refusal'; END; $$;
+         CREATE TRIGGER fixture_refuse_staff_event BEFORE INSERT ON erweb.audit FOR EACH ROW
+         WHEN (NEW.action='impersonated.mutation') EXECUTE FUNCTION erweb.fixture_refuse_staff_event();",
+    ).await.unwrap();
+    for (method, path, body) in [
+        (Method::POST, DATASETS, create.clone()),
+        (Method::PATCH, default, rename.clone()),
+        (Method::POST, suspended.as_str(), Value::Null),
+    ] {
+        assert_eq!(
+            call(web, method, path, Some("staff"), Some(ORIGIN), body)
+                .await
+                .0,
+            StatusCode::BAD_GATEWAY,
+        );
+    }
+    let unchanged = pg::get_dataset(client, "alpha-id", "default")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.state, "active");
+    assert!(unchanged.display_name.is_none());
+    assert!(
+        pg::get_dataset(client, "alpha-id", "staff-created")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    client
+        .batch_execute("DROP TRIGGER fixture_refuse_staff_event ON erweb.audit")
+        .await
+        .unwrap();
+
+    for (method, path, body, expected) in [
+        (Method::POST, DATASETS, create, StatusCode::ACCEPTED),
+        (Method::PATCH, default, rename, StatusCode::OK),
+        (
+            Method::POST,
+            suspended.as_str(),
+            Value::Null,
+            StatusCode::OK,
+        ),
+        (Method::POST, resumed.as_str(), Value::Null, StatusCode::OK),
+        (
+            Method::POST,
+            resumed.as_str(),
+            Value::Null,
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let response = call(web, method, path, Some("staff"), Some(ORIGIN), body).await;
+        assert_eq!(response.0, expected, "{response:?}");
+    }
+    let rows = client
+        .query(
+            "SELECT user_id, session_id, acting_org, acting_role, detail FROM erweb.audit
+         WHERE action='impersonated.mutation' ORDER BY detail->>'path'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let routes = [
+        json!({"method":"POST","path":"/v1/orgs/alpha/datasets"}),
+        json!({"method":"PATCH","path":"/v1/orgs/alpha/datasets/default"}),
+        json!({"method":"POST","path":"/v1/orgs/alpha/datasets/default/resume"}),
+        json!({"method":"POST","path":"/v1/orgs/alpha/datasets/default/suspend"}),
+    ];
+    assert_eq!(rows.len(), routes.len());
+    for (row, detail) in rows.iter().zip(routes) {
+        assert_eq!(row.get::<_, &str>("user_id"), "staff");
+        assert_eq!(row.get::<_, &str>("session_id"), "staff-session");
+        assert_eq!(row.get::<_, &str>("acting_org"), "alpha");
+        assert_eq!(row.get::<_, &str>("acting_role"), "admin");
+        assert_eq!(row.get::<_, Value>("detail"), detail);
+    }
 }

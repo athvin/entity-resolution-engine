@@ -2264,7 +2264,7 @@ async fn create_dataset(
     Path(org): Path<String>,
     Json(body): Json<DatasetIn>,
 ) -> impl IntoResponse {
-    create_dataset_with_access(principal, state, org, body, false).await
+    create_dataset_with_access(principal, state, org, body, false, None).await
 }
 
 /// Both listeners provision through the same operation. Only the browser can
@@ -2275,6 +2275,7 @@ async fn create_dataset_with_access(
     org: String,
     body: DatasetIn,
     allow_tour_sample: bool,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
 ) -> axum::response::Response {
     // BYO (an explicit config_path + lake env) stays operator-only: it can
     // point a dataset at arbitrary paths, which is operator power. The
@@ -2471,6 +2472,11 @@ async fn create_dataset_with_access(
         {
             return pg_err(e);
         }
+        if let Some(audit) = staff_audit
+            && let Err(error) = audit.record(&tx).await
+        {
+            return pg_err(error);
+        }
         // Prepare the files before the job becomes visible. The unique insert
         // owns the name, so a retry after a rollback can replace its old starter.
         if let Err(e) = provision::prepare_workspace(&plan) {
@@ -2639,49 +2645,24 @@ async fn update_dataset(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<DatasetPatch>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Admin) {
-        return e.into_response();
-    }
-    let Some(dsn) = &state.dsn else {
-        return (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(json!({ "detail": "org registry requires Postgres" })),
-        )
-            .into_response();
-    };
-    let client = match connect_pg(dsn).await {
-        Ok(c) => c,
-        Err(r) => return *r,
-    };
-    let org_row = match org_or_404(&client, &org).await {
-        Ok(row) => row,
-        Err(r) => return *r,
-    };
-    if let Err(r) = dataset_or_404(&client, &org_row, &ds).await {
-        return *r;
-    }
-    let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::set_dataset_display_name(&client, &org_row.id, &ds, body.display_name.as_deref())
-        .await
-    {
-        Ok(()) => match dataset_or_404(&client, &org_row, &ds).await {
-            Ok(row) => Json(DatasetView::from(&row)).into_response(),
-            Err(r) => *r,
-        },
-        Err(e) => pg_err(e),
-    }
+    rename_dataset(
+        &principal,
+        &state,
+        &org,
+        &ds,
+        body.display_name.as_deref(),
+        None,
+    )
+    .await
 }
 
-/// Transition a dataset's lifecycle state (the shared body of dataset
-/// suspend/resume): scope-safe 404s, 409 if not in `expected`.
-async fn transition_dataset(
+async fn rename_dataset(
     principal: &Principal,
     state: &AppState,
     org: &str,
     ds: &str,
-    new_state: &str,
-    expected: &str,
-    not_in_expected: &str,
+    display_name: Option<&str>,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
 ) -> axum::response::Response {
     if let Err(e) = guard(principal, org, Role::Admin) {
         return e.into_response();
@@ -2693,7 +2674,7 @@ async fn transition_dataset(
         )
             .into_response();
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -2705,13 +2686,100 @@ async fn transition_dataset(
         return *r;
     }
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::set_dataset_state(&client, &org_row.id, ds, new_state, expected).await {
+    let update = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                if pg::set_dataset_display_name(&tx, &org_row.id, ds, display_name).await? {
+                    audit.record(&tx).await?;
+                    tx.commit().await?;
+                }
+                Ok::<_, tokio_postgres::Error>(())
+            }
+            .await
+        }
+        None => pg::set_dataset_display_name(&client, &org_row.id, ds, display_name)
+            .await
+            .map(|_| ()),
+    };
+    if let Err(error) = update {
+        return pg_err(error);
+    }
+    match dataset_or_404(&client, &org_row, ds).await {
+        Ok(row) => Json(DatasetView::from(&row)).into_response(),
+        Err(response) => *response,
+    }
+}
+
+enum DatasetTransition {
+    Suspend,
+    Resume,
+}
+
+/// Transition a dataset's lifecycle state (the shared body of dataset
+/// suspend/resume): scope-safe 404s, 409 if not in `expected`.
+async fn transition_dataset(
+    principal: &Principal,
+    state: &AppState,
+    org: &str,
+    ds: &str,
+    transition: DatasetTransition,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
+    if let Err(e) = guard(principal, org, Role::Admin) {
+        return e.into_response();
+    }
+    let Some(dsn) = &state.dsn else {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({ "detail": "org registry requires Postgres" })),
+        )
+            .into_response();
+    };
+    let mut client = match connect_pg(dsn).await {
+        Ok(c) => c,
+        Err(r) => return *r,
+    };
+    let org_row = match org_or_404(&client, org).await {
+        Ok(row) => row,
+        Err(r) => return *r,
+    };
+    if let Err(r) = dataset_or_404(&client, &org_row, ds).await {
+        return *r;
+    }
+    let _ = pg::set_actor(&client, &principal.actor).await;
+    let (new_state, expected, not_in_expected, action) = match transition {
+        DatasetTransition::Suspend => (
+            "suspended",
+            "active",
+            format!("dataset '{ds}' is not active; only active datasets suspend"),
+            "dataset.suspend",
+        ),
+        DatasetTransition::Resume => (
+            "active",
+            "suspended",
+            format!("dataset '{ds}' is not suspended; nothing to resume"),
+            "dataset.resume",
+        ),
+    };
+    let update = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                let changed =
+                    pg::set_dataset_state(&tx, &org_row.id, ds, new_state, expected).await?;
+                if changed {
+                    audit.record(&tx).await?;
+                    tx.commit().await?;
+                }
+                Ok::<_, tokio_postgres::Error>(changed)
+            }
+            .await
+        }
+        None => pg::set_dataset_state(&client, &org_row.id, ds, new_state, expected).await,
+    };
+    match update {
         Ok(true) => {
-            let action = if new_state == "suspended" {
-                "dataset.suspend"
-            } else {
-                "dataset.resume"
-            };
             let _ = pg::audit(
                 &client,
                 &principal.actor,
@@ -2939,8 +3007,15 @@ async fn suspend_dataset(
     State(state): State<AppState>,
     Path((org, ds)): Path<(String, String)>,
 ) -> impl IntoResponse {
-    let msg = format!("dataset '{ds}' is not active; only active datasets suspend");
-    transition_dataset(&principal, &state, &org, &ds, "suspended", "active", &msg).await
+    transition_dataset(
+        &principal,
+        &state,
+        &org,
+        &ds,
+        DatasetTransition::Suspend,
+        None,
+    )
+    .await
 }
 
 /// Admin: resume a suspended dataset (`POST /v1/orgs/{org}/datasets/{ds}/resume`).
@@ -2949,8 +3024,15 @@ async fn resume_dataset(
     State(state): State<AppState>,
     Path((org, ds)): Path<(String, String)>,
 ) -> impl IntoResponse {
-    let msg = format!("dataset '{ds}' is not suspended; nothing to resume");
-    transition_dataset(&principal, &state, &org, &ds, "active", "suspended", &msg).await
+    transition_dataset(
+        &principal,
+        &state,
+        &org,
+        &ds,
+        DatasetTransition::Resume,
+        None,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -3222,7 +3304,18 @@ async fn create_config_version(
     Path((org, ds)): Path<(String, String)>,
     Json(body): Json<ConfigIn>,
 ) -> impl IntoResponse {
-    if let Err(e) = guard(&principal, &org, Role::Admin) {
+    save_config_version(&principal, &state, org, &ds, body, None).await
+}
+
+async fn save_config_version(
+    principal: &Principal,
+    state: &AppState,
+    org: String,
+    ds: &str,
+    body: ConfigIn,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
+    if let Err(e) = guard(principal, &org, Role::Admin) {
         return e.into_response();
     }
     let config = match load_config_str(&body.yaml) {
@@ -3233,7 +3326,7 @@ async fn create_config_version(
     let Some(dsn) = &state.dsn else {
         return config_registry_unavailable();
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -3241,22 +3334,44 @@ async fn create_config_version(
         Ok(r) => r,
         Err(r) => return *r,
     };
-    let d = match dataset_or_404(&client, &org_row, &ds).await {
+    let d = match dataset_or_404(&client, &org_row, ds).await {
         Ok(row) => row,
         Err(r) => return *r,
     };
     // History images record the acting principal (er.actor).
     let _ = pg::set_actor(&client, &principal.actor).await;
-    match pg::create_config_version(
-        &client,
-        &org_row.id,
-        Some(d.id.as_str()),
-        &body.yaml,
-        &hash,
-        &principal.actor,
-    )
-    .await
-    {
+    let version = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                let version = pg::create_config_version(
+                    &tx,
+                    &org_row.id,
+                    Some(d.id.as_str()),
+                    &body.yaml,
+                    &hash,
+                    &principal.actor,
+                )
+                .await?;
+                audit.record(&tx).await?;
+                tx.commit().await?;
+                Ok::<_, tokio_postgres::Error>(version)
+            }
+            .await
+        }
+        None => {
+            pg::create_config_version(
+                &client,
+                &org_row.id,
+                Some(d.id.as_str()),
+                &body.yaml,
+                &hash,
+                &principal.actor,
+            )
+            .await
+        }
+    };
+    match version {
         Ok(version) => (
             StatusCode::CREATED,
             Json(ConfigDraftCreated {
@@ -5887,6 +6002,17 @@ async fn publish_config_version(
     State(state): State<AppState>,
     Path((org, ds, version)): Path<(String, String, String)>,
 ) -> impl IntoResponse {
+    publish_config_with_audit(principal, state, org, ds, version, None).await
+}
+
+async fn publish_config_with_audit(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    version: String,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Admin) {
         return e.into_response();
     }
@@ -5937,6 +6063,11 @@ async fn publish_config_version(
         Ok(review) => review,
         Err(r) => return *r,
     };
+    if let Some(audit) = staff_audit
+        && let Err(error) = audit.record(&tx).await
+    {
+        return pg_err(error);
+    }
     if let Err(e) = write_config_file(&d.config_path, &yaml) {
         return detail_err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -6119,7 +6250,7 @@ async fn create_job(
         Ok(key) => key,
         Err(response) => return *response,
     };
-    create_job_with_key(principal, state, org, ds, body, key).await
+    create_job_with_key(principal, state, org, ds, body, key, None).await
 }
 
 async fn create_job_with_key(
@@ -6129,6 +6260,7 @@ async fn create_job_with_key(
     ds: String,
     body: EnqueueJob,
     key: Option<String>,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
 ) -> axum::response::Response {
     if body.kind.trim().is_empty() {
         return (
@@ -6158,7 +6290,15 @@ async fn create_job_with_key(
             match er_entities::job::read::by_idempotency_key(&client, &org_row.id, key).await {
                 Ok(rows) => {
                     if let Some(job) = rows.into_iter().next() {
-                        return replay_job(&job, &d.id, &body, &params);
+                        return replay_job_with_audit(
+                            &client,
+                            &job,
+                            &d.id,
+                            &body,
+                            &params,
+                            staff_audit,
+                        )
+                        .await;
                     }
                 }
                 Err(error) => return pg_err(error),
@@ -6227,6 +6367,11 @@ async fn create_job_with_key(
                 {
                     return pg_err(error);
                 }
+                if let Some(audit) = staff_audit
+                    && let Err(error) = audit.record(&tx).await
+                {
+                    return pg_err(error);
+                }
                 if let Err(error) = tx.commit().await {
                     return pg_err(error);
                 }
@@ -6239,7 +6384,10 @@ async fn create_job_with_key(
                     return pg_err(error);
                 }
                 match pg::get_job(&client, &org_row.id, &job.id).await {
-                    Ok(Some(job)) => replay_job(&job, &d.id, &body, &params),
+                    Ok(Some(job)) => {
+                        replay_job_with_audit(&client, &job, &d.id, &body, &params, staff_audit)
+                            .await
+                    }
                     Ok(None) => detail_err(StatusCode::NOT_FOUND, "no such job"),
                     Err(error) => pg_err(error),
                 }
@@ -6255,6 +6403,24 @@ async fn create_job_with_key(
         principal.trace_context.as_deref(),
     );
     job_accepted(&job, false)
+}
+
+async fn replay_job_with_audit(
+    client: &tokio_postgres::Client,
+    job: &Job,
+    dataset_id: &str,
+    body: &EnqueueJob,
+    params: &Value,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
+    let response = replay_job(job, dataset_id, body, params);
+    if response.status().is_success()
+        && let Some(audit) = staff_audit
+        && let Err(error) = audit.record(client).await
+    {
+        return pg_err(error);
+    }
+    response
 }
 
 fn replay_job(
@@ -6646,11 +6812,22 @@ async fn cancel_job(
     State(state): State<AppState>,
     Path((org, ds, job_id)): Path<(String, String, String)>,
 ) -> impl IntoResponse {
+    cancel_job_with_audit(principal, state, org, ds, job_id, None).await
+}
+
+async fn cancel_job_with_audit(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    job_id: String,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
     if let Some(dsn) = &state.dsn {
-        let client = match connect_pg(dsn).await {
+        let mut client = match connect_pg(dsn).await {
             Ok(c) => c,
             Err(r) => return *r,
         };
@@ -6664,67 +6841,38 @@ async fn cancel_job(
             Ok(d) => d,
             Err(r) => return *r,
         };
-        return match dataset_job(&client, &org_row.id, &d.id, &job_id).await {
-            // Every kind the DAG registry parses is the executor's now that the
-            // `ER_EXECUTOR_DAG_KINDS` allowlist is gone (#645), so this is the
-            // path essentially every cancel takes. The direct-`mark` arm below
-            // survives only for a kind that does not parse, which cannot have
-            // been planned and so has no pods to revoke.
-            Ok(Some(job)) if dags::JobKind::parse(&job.kind).is_some() => {
-                // The executor path (§5.6): a queued job dies directly; a
-                // dispatching or running one becomes `canceling` — still
-                // inside the one-active-per-org predicate — and the cancel
-                // sweep revokes its pods; the webhook fires once, at settle.
-                match er_entities::job::update::cancel(&client, &job_id, &org_row.id).await {
-                    Ok(rows) => match rows.into_iter().next() {
-                        Some(updated) if updated.state == "canceled" => {
-                            let _ = webhook::emit_job_event(&client, &updated, None).await;
-                            (
-                                StatusCode::OK,
-                                Json(er_entities::job::JobWire::from(&updated)),
-                            )
-                                .into_response()
-                        }
-                        Some(updated) => (
-                            StatusCode::OK,
-                            Json(er_entities::job::JobWire::from(&updated)),
-                        )
-                            .into_response(),
-                        None => detail_err(
-                            StatusCode::CONFLICT,
-                            "the job is not cancelable (already terminal)",
-                        ),
-                    },
-                    Err(e) => pg_err(e),
+        let job = match dataset_job(&client, &org_row.id, &d.id, &job_id).await {
+            Ok(Some(job)) => job,
+            Ok(None) => return detail_err(StatusCode::NOT_FOUND, "no such job"),
+            Err(error) => return pg_err(error),
+        };
+        let update = match staff_audit {
+            Some(audit) => {
+                async {
+                    let tx = client.transaction().await?;
+                    let updated = record_job_cancel(&tx, &org_row.id, job).await?;
+                    if updated.is_some() {
+                        audit.record(&tx).await?;
+                        tx.commit().await?;
+                    }
+                    Ok::<_, tokio_postgres::Error>(updated)
                 }
+                .await
             }
-            Ok(Some(job)) => match pg::mark(&client, &job_id, "canceled").await {
-                Ok(()) => {
-                    let canceled = Job {
-                        state: "canceled".to_string(),
-                        ..job
-                    };
-                    // Record the event, so a subscriber learns the job ended.
-                    // Cancel was the one terminal state that delivered nothing
-                    // — a downstream system waiting on an outcome waited
-                    // forever. Only RECORDED here: the dispatcher's drain does
-                    // the sending, so a slow or dead subscriber cannot hold up
-                    // the response to a cancel that is already persisted.
-                    let _ = webhook::emit_job_event(&client, &canceled, None).await;
-                    (
-                        StatusCode::OK,
-                        Json(er_entities::job::JobWire::from(&canceled)),
-                    )
-                        .into_response()
+            None => record_job_cancel(&client, &org_row.id, job).await,
+        };
+        return match update {
+            Ok(Some(job)) => {
+                if job.state == "canceled" {
+                    let _ = webhook::emit_job_event(&client, &job, None).await;
                 }
-                Err(e) => pg_err(e),
-            },
-            Ok(None) => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "detail": "no such job" })),
-            )
-                .into_response(),
-            Err(e) => pg_err(e),
+                (StatusCode::OK, Json(er_entities::job::JobWire::from(&job))).into_response()
+            }
+            Ok(None) => detail_err(
+                StatusCode::CONFLICT,
+                "the job is not cancelable (already terminal)",
+            ),
+            Err(error) => pg_err(error),
         };
     }
     let mut store = state.store.lock().unwrap();
@@ -6745,6 +6893,26 @@ async fn cancel_job(
     }
 }
 
+// Known DAG kinds use the executor cancellation state machine. A legacy
+// kind has no task pods to revoke, so it can be settled immediately.
+async fn record_job_cancel(
+    client: &impl tokio_postgres::GenericClient,
+    org_id: &str,
+    job: Job,
+) -> Result<Option<Job>, tokio_postgres::Error> {
+    if dags::JobKind::parse(&job.kind).is_some() {
+        return Ok(er_entities::job::update::cancel(client, &job.id, org_id)
+            .await?
+            .into_iter()
+            .next());
+    }
+    pg::mark(client, &job.id, "canceled").await?;
+    Ok(Some(Job {
+        state: "canceled".to_owned(),
+        ..job
+    }))
+}
+
 /// Steward+: requeue a failed/canceled job
 /// (`POST /v1/orgs/{org}/datasets/{ds}/jobs/{job_id}/resume`; the Python `{job_id}:resume`
 /// action). 409 if the job isn't in a resumable state. Postgres-only (the
@@ -6758,13 +6926,24 @@ async fn resume_job(
     State(state): State<AppState>,
     Path((org, ds, job_id)): Path<(String, String, String)>,
 ) -> impl IntoResponse {
+    resume_job_with_audit(principal, state, org, ds, job_id, None).await
+}
+
+async fn resume_job_with_audit(
+    principal: Principal,
+    state: AppState,
+    org: String,
+    ds: String,
+    job_id: String,
+    staff_audit: Option<&web_mutation_audit::ImpersonatedMutation>,
+) -> axum::response::Response {
     if let Err(e) = guard(&principal, &org, Role::Steward) {
         return e.into_response();
     }
     let Some(dsn) = &state.dsn else {
         return detail_err(StatusCode::NOT_IMPLEMENTED, "resume requires Postgres");
     };
-    let client = match connect_pg(dsn).await {
+    let mut client = match connect_pg(dsn).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
@@ -6782,7 +6961,22 @@ async fn resume_job(
         Ok(None) => return detail_err(StatusCode::NOT_FOUND, "no such job"),
         Err(e) => return pg_err(e),
     }
-    match pg::resume_job(&client, &org_row.id, &job_id).await {
+    let update = match staff_audit {
+        Some(audit) => {
+            async {
+                let tx = client.transaction().await?;
+                let updated = pg::resume_job(&tx, &org_row.id, &job_id).await?;
+                if updated {
+                    audit.record(&tx).await?;
+                    tx.commit().await?;
+                }
+                Ok::<_, tokio_postgres::Error>(updated)
+            }
+            .await
+        }
+        None => pg::resume_job(&client, &org_row.id, &job_id).await,
+    };
+    match update {
         Ok(true) => {
             let _ = pg::audit(
                 &client,

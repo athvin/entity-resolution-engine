@@ -282,5 +282,97 @@ async fn signed_config_history_and_starters_share_the_customer_registry() {
         3
     );
     assert_eq!(stub.calls.load(Ordering::SeqCst), 3);
+    verify_staff_config_audit(&web, &client, &config_file).await;
+    assert_eq!(stub.calls.load(Ordering::SeqCst), 4);
     model_task.abort();
+}
+
+async fn verify_staff_config_audit(
+    web: &Router,
+    client: &tokio_postgres::Client,
+    config_file: &std::path::Path,
+) {
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin)
+         VALUES ('staff','staff@example.test','Staff',true);",
+        )
+        .await
+        .unwrap();
+    client.execute(
+        "INSERT INTO erweb.sessions
+         (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
+         VALUES ('staff-session','staff',$1,now()+interval '1 hour','alpha','admin',now()+interval '30 minutes');",
+        &[&pg::hash_secret("staff")],
+    ).await.unwrap();
+
+    let edited = json!({"yaml":PERSON_YAML});
+    let refuse_audit = "CREATE TRIGGER fixture_refuse_config_audit BEFORE INSERT ON erweb.audit
+         FOR EACH ROW WHEN (NEW.action='impersonated.mutation')
+         EXECUTE FUNCTION erweb.fixture_refuse_config_event();";
+    let allow_audit = "DROP TRIGGER fixture_refuse_config_audit ON erweb.audit";
+    client.batch_execute(
+        "CREATE FUNCTION erweb.fixture_refuse_config_event() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'fixture config audit refusal'; END; $$;",
+    ).await.unwrap();
+    client.batch_execute(refuse_audit).await.unwrap();
+    assert_eq!(
+        write(web, WEB_VERSIONS, "staff", edited.clone()).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert!(
+        pg::get_config_version(client, "person-id", 4)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    client.batch_execute(allow_audit).await.unwrap();
+    let (status, draft) = write(web, WEB_VERSIONS, "staff", edited).await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    assert_eq!(draft["version"], 4);
+    let publish = format!("{WEB_VERSIONS}/4/publish");
+
+    let before = std::fs::read(config_file).unwrap();
+    client.batch_execute(refuse_audit).await.unwrap();
+    assert_eq!(
+        write(web, &publish, "staff", Value::Null).await.0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(std::fs::read(config_file).unwrap(), before);
+    assert_eq!(read(web, WEB_CONFIG, "viewer").await.1["version"], 3);
+    client.batch_execute(allow_audit).await.unwrap();
+    let (status, published) = write(web, &publish, "staff", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["version"], 4);
+
+    let (status, starter) = write(web, WEB_STARTER, "staff", Value::Null).await;
+    assert_eq!(status, StatusCode::CREATED, "{starter}");
+    assert_eq!(starter["version"]["version"], 5);
+    assert_eq!(starter["version"]["state"], "draft");
+
+    let rows = client
+        .query(
+            "SELECT user_id, session_id, acting_org, acting_role, detail FROM erweb.audit
+         WHERE action='impersonated.mutation' ORDER BY detail->>'path'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let paths = [
+        format!("{API_CONFIG}/starter"),
+        format!("{API_CONFIG}/versions"),
+        format!("{API_CONFIG}/versions"),
+        format!("{API_CONFIG}/versions/4/publish"),
+    ];
+    assert_eq!(rows.len(), paths.len());
+    for (row, path) in rows.iter().zip(paths) {
+        assert_eq!(row.get::<_, &str>("user_id"), "staff");
+        assert_eq!(row.get::<_, &str>("session_id"), "staff-session");
+        assert_eq!(row.get::<_, &str>("acting_org"), "alpha");
+        assert_eq!(row.get::<_, &str>("acting_role"), "admin");
+        assert_eq!(
+            row.get::<_, Value>("detail"),
+            json!({"method":"POST","path":path})
+        );
+    }
 }
