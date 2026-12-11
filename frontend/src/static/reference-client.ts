@@ -1,3 +1,4 @@
+import { mountPrivacySettings } from "@/components/marketing/pages/privacy-settings";
 import { ANALYTICS_HEADER } from "@/lib/site/analytics";
 import {
   allowsAnalytics,
@@ -95,6 +96,9 @@ document.addEventListener("keydown", (event) => {
 
 revealFragment();
 window.addEventListener("hashchange", revealFragment);
+
+const privacySettings = document.querySelector<HTMLFieldSetElement>("[data-privacy-settings]");
+if (privacySettings) mountPrivacySettings(privacySettings);
 
 const consent = document.querySelector<HTMLElement>("[aria-label='Website analytics preferences']");
 let pageCounted = false;

@@ -1,114 +1,42 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  allowsAnalytics,
-  allowsDatasetMemory,
-  allowsPageCounts,
-  browserCookies,
-  savePrivacyChoices,
-} from "@/lib/site/privacy-choices";
+import { mountPrivacySettings } from "./privacy-settings";
 
 export function CookieSettings({ siteCounts = true }: { siteCounts?: boolean }) {
-  const [dataset, setDataset] = useState(false);
-  const [analytics, setAnalytics] = useState(false);
-  const [pages, setPages] = useState(false);
-  const [ready, setReady] = useState(false);
-  const [status, setStatus] = useState("");
-
+  const settings = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
-    const read = () => {
-      const cookies = browserCookies();
-      setDataset(allowsDatasetMemory(cookies));
-      setAnalytics(allowsAnalytics(cookies));
-      setPages(allowsPageCounts(cookies));
-      setReady(true);
-      setStatus("");
-    };
-    read();
-    window.addEventListener("pageshow", read);
-    window.addEventListener("focus", read);
-    return () => {
-      window.removeEventListener("pageshow", read);
-      window.removeEventListener("focus", read);
-    };
-  }, []);
-
-  function save(remember: boolean, measure: boolean, countPages: boolean) {
-    const ok = savePrivacyChoices(remember, measure, countPages);
-    setDataset(allowsDatasetMemory(browserCookies()));
-    setAnalytics(allowsAnalytics(browserCookies()));
-    setPages(allowsPageCounts(browserCookies()));
-    setStatus(
-      ok
-        ? "Your choices have been saved in this browser."
-        : "Your browser could not save that choice. Check your browser’s cookie settings.",
-    );
-  }
+    if (settings.current) return mountPrivacySettings(settings.current);
+  }, [siteCounts]);
 
   return (
-    <fieldset disabled={!ready} className="grid max-w-xl gap-3">
+    <fieldset ref={settings} data-privacy-settings="" disabled className="grid max-w-xl gap-3">
       <legend className="mb-2 font-medium">Optional features on this browser</legend>
       <label className="flex min-h-11 items-center gap-3">
-        <input
-          type="checkbox"
-          checked={dataset}
-          onChange={(event) => {
-            setDataset(event.target.checked);
-            setStatus("");
-          }}
-        />
+        <input type="checkbox" name="dataset" />
         Remember my last dataset in each workspace
       </label>
       <label className="flex min-h-11 items-center gap-3">
-        <input
-          type="checkbox"
-          checked={analytics}
-          onChange={(event) => {
-            setAnalytics(event.target.checked);
-            setStatus("");
-          }}
-        />
+        <input type="checkbox" name="analytics" />
         Allow workspace interaction analytics
       </label>
       {siteCounts && (
         <label className="flex min-h-11 items-center gap-3">
-          <input
-            type="checkbox"
-            checked={pages}
-            onChange={(event) => {
-              setPages(event.target.checked);
-              setStatus("");
-            }}
-          />
+          <input type="checkbox" name="pages" />
           Count visits to public pages
         </label>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button
-          variant="outline"
-          type="button"
-          onClick={() => {
-            save(false, false, false);
-          }}
-        >
+        <Button variant="outline" type="button" data-privacy-action="essential">
           Use necessary cookies only
         </Button>
-        <Button
-          variant="outline"
-          type="button"
-          onClick={() => {
-            save(dataset, analytics, pages);
-          }}
-        >
+        <Button variant="outline" type="button" data-privacy-action="save">
           Save my choices
         </Button>
       </div>
-      <p role="status" className="text-sm">
-        {status}
-      </p>
+      <p role="status" className="text-sm" />
       <noscript>
         Optional features are off by default. Enable JavaScript to change a saved choice, or clear
         site cookies in your browser.
