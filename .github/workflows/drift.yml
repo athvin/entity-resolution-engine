@@ -102,8 +102,6 @@ jobs:
             dir: infra/terraform/bootstrap/state-backend
           - key: core
             dir: infra/terraform/envs/core
-          - key: dev
-            dir: infra/terraform/envs/dev
           - key: prod
             dir: infra/terraform/envs/prod
     steps:
