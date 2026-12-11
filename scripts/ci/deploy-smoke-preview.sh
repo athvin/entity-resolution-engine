@@ -212,6 +212,14 @@ kubectl -n "$CI_NAMESPACE" run "smoke-${GITHUB_RUN_ID:-local}" --rm -i --restart
 	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/field-edit/confirm
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/mass-update
 	  check_browser_status 403 POST /api/orgs/preview/datasets/default/enrich
+	  check_browser_status 403 POST /api/orgs/preview/tags
+	  check_browser_status 403 DELETE /api/orgs/preview/tags/fixture-tag
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/tags/fixture-tag/apply
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/tags/fixture-tag/unapply
+	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/tags/create-and-apply
+	  check_browser_status 403 POST /api/orgs/preview/datasets/default/merges
+	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/preview
+	  check_browser_status 403 POST /app-api/orgs/preview/datasets/default/results/manual-merge/confirm
 
 	  for phase in merge/preview merge/confirm split/preview split/confirm unmerge; do
 	    check_browser_status 403 POST "/api/orgs/preview/datasets/default/golden-records/entity/$phase"

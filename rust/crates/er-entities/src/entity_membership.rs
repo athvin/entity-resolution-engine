@@ -635,6 +635,77 @@ LIMIT $2
         LineagePageRow::from_batches(&batches)
     }
 
+    /// One row of `manual_merge_member_keys`: The bounded, ordered member record keys for one entity in a manual merge at a pinned snapshot.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
+    pub struct ManualMergeMemberKeysRow {
+        pub record_key: String,
+    }
+
+    impl ManualMergeMemberKeysRow {
+        /// The declared result schema, the compiled-in expected shape.
+        #[must_use]
+        pub fn expected_fields() -> Vec<(&'static str, ::arrow::datatypes::DataType)> {
+            vec![("record_key", ::arrow::datatypes::DataType::Utf8)]
+        }
+
+        /// Convert Arrow batches to typed rows; any shape, type or null
+        /// violation is an `Err`, never a panic.
+        pub fn from_batches(
+            batches: &[::arrow::record_batch::RecordBatch],
+        ) -> ::duckdb::Result<Vec<Self>> {
+            let expected = Self::expected_fields();
+            let mut out = Vec::new();
+            for batch in batches {
+                crate::batch::check_columns(batch, &expected)?;
+                let c0: &::arrow::array::StringArray = crate::batch::col(batch, 0, "record_key")?;
+                for i in 0..batch.num_rows() {
+                    out.push(Self {
+                        record_key: crate::batch::req(
+                            crate::batch::opt_str(c0, i),
+                            "record_key",
+                            i,
+                        )?,
+                    });
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// The bounded, ordered member record keys for one entity in a manual merge at a pinned snapshot.
+    pub fn manual_merge_member_keys(
+        conn: &::duckdb::Connection,
+        snapshot: i64,
+        entity_id: &str,
+        limit: i64,
+    ) -> ::duckdb::Result<Vec<ManualMergeMemberKeysRow>> {
+        const SQL: &str = "SELECT record_key
+FROM lake.main.entity_membership AT (VERSION => {snapshot})
+WHERE entity_id = $1
+ORDER BY record_key
+LIMIT $2
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Lake,
+            "entity_membership",
+            "read",
+            "manual_merge_member_keys",
+            "entity_membership",
+            SQL,
+        );
+        let __entered = __span.enter();
+        let sql = SQL.replace("{snapshot}", &snapshot.to_string());
+        let mut stmt = ::er_span::check(&__span, conn.prepare(&sql))?;
+        let batches = ::er_span::check(
+            &__span,
+            stmt.query_arrow(::duckdb::params![entity_id, limit]),
+        )?
+        .collect::<Vec<_>>();
+        ::er_span::rows(&__span, batches.iter().map(|b| b.num_rows() as u64).sum());
+        drop(__entered);
+        ManualMergeMemberKeysRow::from_batches(&batches)
+    }
+
     /// One row of `member_keys`: The member record keys of one entity at a pinned snapshot, ascending (the unmerge precheck and the detail member list).
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize, ::utoipa::ToSchema)]
     pub struct MemberKeysRow {

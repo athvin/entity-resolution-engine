@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { GitMerge } from "lucide-react";
 
-import { bffFetch } from "@/lib/api/client";
+import { BffRequestError, bffFetch } from "@/lib/api/client";
+import { workspaceManualMerge } from "@/lib/api/workspace-prefix";
 import { Button } from "@/components/ui/button";
 import {
   DIALOG_SHEET,
@@ -20,6 +21,7 @@ import { useOrgEntityType } from "@/lib/query/config";
 import type { EntityDetail, GoldenRecord } from "@/lib/query/hooks";
 import { queryKeys } from "@/lib/query/keys";
 import { useMergeGroupSubmit } from "@/lib/query/merge-group";
+import { useConfirmManualMerge, useManualMergePreview } from "@/lib/query/manual-merge";
 import { cn } from "@/lib/utils";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 import type { ManualMergeRequest } from "./manual-merge-receipt";
@@ -50,22 +52,25 @@ export function ManualMergeDialog({
   const ds = useDatasetSlug();
   const entityType = useOrgEntityType(org, ds);
   const submit = useMergeGroupSubmit(org, ds);
+  const confirmManual = useConfirmManualMerge(org, ds);
 
   const [survivorId, setSurvivorId] = useState<string | null>(null);
   useEffect(() => {
     if (open) setSurvivorId(selected[0]?.id ?? null);
   }, [open, selected]);
 
+  const entities = selected.map(({ id }) => id);
+  const plan = useManualMergePreview(org, ds, entities, survivorId, open);
   const details = useQueries({
     queries: selected.map((record) => ({
       queryKey: queryKeys.entity(org, ds, record.id),
       queryFn: () => bffFetch(`/api/orgs/${org}/datasets/${ds}/golden-records/${record.id}`),
-      enabled: open,
+      enabled: open && !workspaceManualMerge,
       staleTime: 60_000,
     })),
   });
 
-  const sides = useMemo(
+  const legacySides = useMemo(
     () =>
       selected.flatMap((record, index): ManualMergeSide[] => {
         const detail = details[index]?.data;
@@ -73,29 +78,65 @@ export function ManualMergeDialog({
       }),
     [selected, details],
   );
-  const pending = details.some((query) => query.isPending);
-  const ready = !pending && sides.length === selected.length;
+  const sides = workspaceManualMerge
+    ? selected.map((record) => ({
+        record,
+        records: plan.data?.sides.find(({ entity_id }) => entity_id === record.id)?.records,
+      }))
+    : legacySides.map(({ record, detail }) => ({
+        record,
+        records: detail.members.length,
+      }));
+  const ready = workspaceManualMerge
+    ? !!plan.data && !plan.isFetching
+    : sides.length === selected.length;
+  const payload =
+    !workspaceManualMerge && ready && survivorId !== null
+      ? manualMergePayload(legacySides, survivorId)
+      : null;
+  const refusal = workspaceManualMerge
+    ? (plan.error?.message ?? null)
+    : payload !== null && "error" in payload
+      ? payload.error
+      : null;
+  const submitPending = workspaceManualMerge ? confirmManual.isPending : submit.isPending;
+  const submitError = workspaceManualMerge ? confirmManual.error : submit.error;
 
-  const payload = ready && survivorId !== null ? manualMergePayload(sides, survivorId) : null;
-  const refusal = payload !== null && "error" in payload ? payload.error : null;
-
-  function confirm() {
-    if (payload === null || "error" in payload) return;
-    const survivor = sides.find((side) => side.record.id === survivorId);
-    submit.mutate(payload, {
-      onSuccess: (result) => {
-        // The records page's receipt follows the job the merge was handed to.
-        onDone({
-          applyJob: result.apply_job ?? null,
-          survivor: {
-            id: survivorId ?? "",
-            name:
-              (survivor && displayName(survivor.detail.golden, entityType)) || (survivorId ?? ""),
-          },
-        });
-        onClose();
+  function onMerged(applyJob: string | undefined) {
+    const survivor = workspaceManualMerge
+      ? selected.find(({ id }) => id === survivorId)
+      : legacySides.find(({ record }) => record.id === survivorId)?.detail.golden;
+    onDone({
+      applyJob: applyJob ?? null,
+      survivor: {
+        id: survivorId ?? "",
+        name: (survivor && displayName(survivor, entityType)) || (survivorId ?? ""),
       },
     });
+    onClose();
+  }
+
+  function confirm() {
+    if (workspaceManualMerge) {
+      if (!plan.data || survivorId === null) return;
+      confirmManual.mutate(
+        { entities, survivor: survivorId, version: plan.data.version },
+        {
+          onSuccess: (result) => {
+            onMerged(result.apply_job);
+          },
+          onError: (error) => {
+            if (error instanceof BffRequestError && error.status === 409) void plan.refetch();
+          },
+        },
+      );
+    } else if (payload !== null && !("error" in payload)) {
+      submit.mutate(payload, {
+        onSuccess: (result) => {
+          onMerged(result.apply_job);
+        },
+      });
+    }
   }
 
   return (
@@ -120,7 +161,7 @@ export function ManualMergeDialog({
           configured survivorship rules, and the audit trail records it as manual.
         </DialogDescription>
 
-        {!ready ? (
+        {!workspaceManualMerge && !ready ? (
           <Skeleton className="h-32 w-full" />
         ) : (
           <fieldset className="flex flex-col gap-1" data-testid="manual-merge-sides">
@@ -137,18 +178,21 @@ export function ManualMergeDialog({
                   type="radio"
                   name="manual-merge-survivor"
                   checked={survivorId === side.record.id}
+                  disabled={submitPending}
                   onChange={() => {
                     setSurvivorId(side.record.id);
+                    if (workspaceManualMerge) confirmManual.reset();
                   }}
                   className="size-3.5 shrink-0 accent-current"
                 />
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {displayName(side.record, entityType) || side.record.id}
                 </span>
-                <span className="text-muted-foreground truncate text-xs">
-                  {side.detail.members.length}{" "}
-                  {side.detail.members.length === 1 ? "record" : "records"}
-                </span>
+                {side.records !== undefined && (
+                  <span className="text-muted-foreground truncate text-xs">
+                    {side.records} {side.records === 1 ? "record" : "records"}
+                  </span>
+                )}
               </label>
             ))}
           </fieldset>
@@ -159,9 +203,9 @@ export function ManualMergeDialog({
             {refusal}
           </p>
         )}
-        {submit.isError && (
+        {submitError && (
           <p className="text-negative text-sm" role="alert" data-testid="manual-merge-error">
-            the merge could not be staged
+            {submitError.message}
           </p>
         )}
 
@@ -171,10 +215,10 @@ export function ManualMergeDialog({
           </Button>
           <Button
             onClick={confirm}
-            disabled={!ready || refusal !== null || submit.isPending}
+            disabled={!ready || refusal !== null || submitPending}
             data-testid="manual-merge-confirm"
           >
-            {submit.isPending ? "Merging…" : "Merge"}
+            {submitPending ? "Merging…" : "Merge"}
           </Button>
         </div>
       </DialogContent>

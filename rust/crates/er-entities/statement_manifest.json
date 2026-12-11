@@ -6091,6 +6091,39 @@
       ]
     },
     {
+      "path": "entities/entity_membership/read/manual_merge_member_keys.sql",
+      "entity": "entity_membership",
+      "operation": "read",
+      "store": "lake.main",
+      "sql": "SELECT record_key\nFROM lake.main.entity_membership AT (VERSION => {snapshot})\nWHERE entity_id = $1\nORDER BY record_key\nLIMIT $2\n",
+      "snapshot_param": "snapshot",
+      "snapshot_marker": "{snapshot}",
+      "params": [
+        {
+          "name": "snapshot",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "entity_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "limit",
+          "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "record_key",
+          "type": "varchar",
+          "nullable": false
+        }
+      ]
+    },
+    {
       "path": "entities/entity_membership/read/member_keys.sql",
       "entity": "entity_membership",
       "operation": "read",

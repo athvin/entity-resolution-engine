@@ -21,11 +21,13 @@
 //!     cargo test -p er-server --test pg_tags
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use er_server::{AppState, app, pg};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::common;
+use crate::pg_browser_datasets::{browser, call as browser_call};
 
 const DEFAULT_YAML: &str = include_str!("../../er-config/tests/fixtures/default.yaml");
 
@@ -55,7 +57,11 @@ async fn tags_are_named_applied_and_retired_without_losing_what_they_touched() {
     let mut client = pg::connect(&dsn).await.unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
 
-    let app = app(AppState::with_pg("op-secret".to_string(), dsn.clone()));
+    let assets = tempfile::tempdir().unwrap();
+    std::fs::write(assets.path().join("index.html"), "<main>Workspace</main>").unwrap();
+    let state = AppState::with_pg("op-secret".to_string(), dsn.clone());
+    let web = browser(state.clone(), assets.path(), false);
+    let app = app(state);
     let config_path = std::env::temp_dir().join(format!("er_tags_{}.yaml", std::process::id()));
     std::fs::write(&config_path, DEFAULT_YAML).unwrap();
     let resp = app
@@ -551,5 +557,267 @@ async fn tags_are_named_applied_and_retired_without_losing_what_they_touched() {
         "the retired tag's surviving tagging, the admin's application, and the \
          operator's system-tag application: {taggings}"
     );
+    verify_browser_tag_writes(&web, &client).await;
     let _ = std::fs::remove_file(&config_path);
+}
+
+async fn verify_browser_tag_writes(web: &axum::Router, client: &tokio_postgres::Client) {
+    common::migrate_web_schema(client).await;
+    client
+        .batch_execute(
+            "INSERT INTO erweb.users (id,email,display_name,is_super_admin) VALUES
+         ('browser-viewer','viewer@example.test','Viewer',false),
+         ('browser-steward','steward@example.test','Steward',false),
+         ('browser-admin','admin@example.test','Admin',true);
+         INSERT INTO erweb.org_members (user_id,org,role) VALUES
+         ('browser-viewer','acme','viewer'),('browser-steward','acme','steward');",
+        )
+        .await
+        .unwrap();
+    for actor in ["browser-viewer", "browser-steward"] {
+        client
+            .execute(
+                "INSERT INTO erweb.sessions (id,user_id,token_hash,expires_at)
+             VALUES ($1,$1,$2,now()+interval '1 hour')",
+                &[&actor, &pg::hash_secret(actor)],
+            )
+            .await
+            .unwrap();
+    }
+    client.execute(
+        "INSERT INTO erweb.sessions
+         (id,user_id,token_hash,expires_at,impersonating_org,impersonated_role,impersonation_expires_at)
+         VALUES ('tag-impersonation','browser-admin',$1,now()+interval '1 hour','acme','admin',now()+interval '30 minutes')",
+        &[&pg::hash_secret("browser-admin")],
+    ).await.unwrap();
+
+    let root = "/api/orgs/acme/tags";
+    let origin = Some("https://example.test");
+    let name = json!({"name":" Browser reviewed ","apply_min_role":"admin"});
+    assert_eq!(
+        browser_call(
+            web,
+            Method::POST,
+            root,
+            Some("browser-viewer"),
+            origin,
+            name.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        browser_call(
+            web,
+            Method::POST,
+            root,
+            Some("browser-steward"),
+            None,
+            name.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, tag) = browser_call(
+        web,
+        Method::POST,
+        root,
+        Some("browser-steward"),
+        origin,
+        name,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{tag}");
+    assert_eq!(tag["name"], "Browser reviewed");
+    let tag_id = tag["id"].as_str().unwrap();
+    let apply = format!("/api/orgs/acme/datasets/default/tags/{tag_id}/apply");
+    let unapply = format!("/api/orgs/acme/datasets/default/tags/{tag_id}/unapply");
+    let retire = format!("{root}/{tag_id}");
+    let subject = json!({"subject_type":"entity","subject_id":" E-browser "});
+    assert_eq!(
+        browser_call(
+            web,
+            Method::POST,
+            &apply,
+            Some("browser-steward"),
+            origin,
+            subject.clone()
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        browser_call(
+            web,
+            Method::DELETE,
+            &retire,
+            Some("browser-steward"),
+            origin,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    verify_audit_rollback(web, client, &apply, &subject).await;
+    let (status, out) = browser_call(
+        web,
+        Method::POST,
+        &apply,
+        Some("browser-admin"),
+        origin,
+        subject.clone(),
+    )
+    .await;
+    assert_eq!((status, out), (StatusCode::OK, json!({"applied":true})));
+    let chip_path = format!("{root}?subject_type=entity&subject_id=E-browser");
+    let (status, chips) = browser_call(
+        web,
+        Method::GET,
+        &chip_path,
+        Some("browser-viewer"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(chips[0]["id"], tag_id);
+    assert_eq!(
+        browser_call(
+            web,
+            Method::POST,
+            &unapply,
+            Some("browser-admin"),
+            origin,
+            subject
+        )
+        .await,
+        (StatusCode::OK, json!({"removed":true}))
+    );
+    assert_eq!(
+        browser_call(
+            web,
+            Method::DELETE,
+            &retire,
+            Some("browser-admin"),
+            origin,
+            Value::Null
+        )
+        .await,
+        (StatusCode::OK, json!({"retired":true}))
+    );
+    let audits = client.query(
+        "SELECT detail->>'path' FROM erweb.audit WHERE session_id='tag-impersonation' AND action='impersonated.mutation' ORDER BY detail->>'path'",
+        &[],
+    ).await.unwrap().into_iter().map(|row| row.get::<_,String>(0)).collect::<Vec<_>>();
+    let mut expected = vec![
+        apply.replacen("/api/", "/v1/", 1),
+        unapply.replacen("/api/", "/v1/", 1),
+        retire.replacen("/api/", "/v1/", 1),
+    ];
+    expected.sort();
+    assert_eq!(audits, expected);
+    verify_create_and_apply(web, client).await;
+}
+
+async fn verify_create_and_apply(web: &axum::Router, client: &tokio_postgres::Client) {
+    let path = "/app-api/orgs/acme/datasets/default/tags/create-and-apply";
+    let origin = Some("https://example.test");
+    let input = json!({
+        "name": "Created for this entity",
+        "subject_type": "entity",
+        "subject_id": "E-browser",
+    });
+    verify_audit_rollback(web, client, path, &input).await;
+    let rolled_back: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public.tags WHERE name=$1",
+            &[&"Created for this entity"],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(rolled_back, 0);
+
+    let (status, tag) = browser_call(
+        web,
+        Method::POST,
+        path,
+        Some("browser-steward"),
+        origin,
+        input.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{tag}");
+    assert_eq!(tag["name"], "Created for this entity");
+    let (status, chips) = browser_call(
+        web,
+        Method::GET,
+        "/api/orgs/acme/tags?subject_type=entity&subject_id=E-browser",
+        Some("browser-viewer"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{chips}");
+    assert_eq!(chips[0]["id"], tag["id"]);
+    assert_eq!(
+        browser_call(
+            web,
+            Method::POST,
+            path,
+            Some("browser-steward"),
+            origin,
+            input
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+}
+
+async fn verify_audit_rollback(
+    web: &axum::Router,
+    client: &tokio_postgres::Client,
+    path: &str,
+    subject: &Value,
+) {
+    client
+        .batch_execute(
+            "CREATE FUNCTION erweb.refuse_tag_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'fixture tag audit refusal'; END; $$;
+         CREATE TRIGGER refuse_tag_audit BEFORE INSERT ON erweb.audit FOR EACH ROW
+         WHEN (NEW.action='impersonated.mutation') EXECUTE FUNCTION erweb.refuse_tag_audit();",
+        )
+        .await
+        .unwrap();
+    let (status, _) = browser_call(
+        web,
+        Method::POST,
+        path,
+        Some("browser-admin"),
+        Some("https://example.test"),
+        subject.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let live: i64 = client
+        .query_one(
+            "SELECT count(*) FROM public.taggings WHERE subject_id='E-browser'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(live, 0);
+    client
+        .batch_execute(
+            "DROP TRIGGER refuse_tag_audit ON erweb.audit;
+             DROP FUNCTION erweb.refuse_tag_audit();",
+        )
+        .await
+        .unwrap();
 }

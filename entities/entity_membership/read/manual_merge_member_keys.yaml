@@ -1,0 +1,9 @@
+kind: statement
+operation: read
+description: "The bounded, ordered member record keys for one entity in a manual merge at a pinned snapshot."
+params:
+  - { name: snapshot, type: bigint }
+  - { name: entity_id, type: varchar }
+  - { name: limit, type: bigint }
+returns:
+  - { name: record_key, type: varchar, nullable: false }
