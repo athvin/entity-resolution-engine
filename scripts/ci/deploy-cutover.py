@@ -83,8 +83,12 @@ class Cutover:
 
     def upgrade(self, active, overlap=False):
         e = self.env
+        api = e['LIVE_API'] if active == self.live else e['NEW_API']
+        if not api.startswith('sha256:'):
+            raise ValueError('the active API image must be pinned by digest')
         values = {
-            'developer': self.namespace, 'images.api.digest': e['NEW_API'],
+            'developer': self.namespace, 'images.api.digest': api,
+            'images.migrator.digest': e['NEW_API'],
             'images.web.digest': e['NEW_WEB'], 'efs.fileSystemId': e['FS'],
             'efs.browserAssetsAccessPointId': e['BROWSER_AP'],
             'efs.accessPointId': e['AP'], 'color.active': active,

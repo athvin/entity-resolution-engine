@@ -8,9 +8,9 @@
 # breaking. Helm runs hooks before any release object is applied, so a
 # breaking release fails with the live colour untouched.
 #
-# `images.api/web.digest` is what the HOOK migrates with: the colour blocks
-# say what each Deployment runs, while `images.*` means "the release this
-# upgrade is about".
+# `images.migrator.digest` is the candidate for every schema hook. The shared
+# `images.api.digest` remains the LIVE colour for the dispatcher, task template
+# and CronJobs; only the inactive colour's per-colour pins receive the candidate.
 #
 # PLATFORM_VALUES supplies the environment's static Helm values. Production
 # discovers its web, customer and browser target group ARNs by name and passes
@@ -37,7 +37,7 @@ done
 
 args=(
 	--namespace "$CI_NAMESPACE" --set "developer=$CI_NAMESPACE"
-	--set "images.api.digest=$NEW_API"
+	--set "images.migrator.digest=$NEW_API"
 	--set "images.web.digest=$NEW_WEB"
 	--set "efs.fileSystemId=$FS"
 	--set "efs.accessPointId=$AP"
@@ -67,9 +67,12 @@ fi
 if [ -n "${BROWSER_TARGET_GROUP_ARN:-}" ]; then
 	args+=(--set "edge.browserTargetGroupArn=$BROWSER_TARGET_GROUP_ARN")
 fi
-if [ "$FIRST" != "true" ]; then
-	# Reuse the installed Deployment while rendering the candidate.
+if [ "$FIRST" = "true" ]; then
+	args+=(--set "images.api.digest=$NEW_API")
+else
+	# Candidate hooks use the migrator; live pipeline components stay on old code.
 	args+=(
+		--set "images.api.digest=${LIVE_API:?the active API digest is required}"
 		--set "color.$LIVE.customerApi=${LIVE_CUSTOMER:-false}"
 		--set "color.$LIVE.browserApp=${LIVE_BROWSER:-false}"
 		--set-file "color.$LIVE.frozenManifest=${LIVE_MANIFEST:?set the installed live Deployment}"

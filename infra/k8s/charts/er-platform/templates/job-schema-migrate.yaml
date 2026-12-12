@@ -28,14 +28,11 @@
 # reconciler refuses, the baseline replay and the BeforeReconcile fixups have
 # COMMITTED. Right for a boot, wrong for a gate — and this is a gate.
 #
-# WHICH IMAGE IT RUNS. `images.api`, not a colour's pin, and the distinction is
-# load-bearing: the colour blocks say what each DEPLOYMENT runs, while
-# `images.api` means "the release this upgrade is about". A cutover deploys the
-# new digest into the inactive colour and passes the same digest here, so the
-# schema is migrated by the catalog of the code that is about to serve. Deriving
-# it from a colour instead would be wrong in one of the two phases: during the
-# deploy phase `color.active` is still the OLD colour, and during the flip phase
-# the inactive one is.
+# WHICH IMAGE IT RUNS. `images.migrator`, neither the active runtime image nor a
+# colour's pin. It carries the candidate catalog while `images.api` stays on the
+# active colour for the dispatcher and task template. Cutover keeps the candidate
+# in migrator while moving the active runtime digest, so flip-back restores the
+# old pipeline without changing which release schema hooks were validating.
 #
 # `ensure_schema` still rides the API's boot (idempotent, advisory-locked), so a
 # dev stack installed without this hook behaves exactly as it does today.
@@ -111,7 +108,7 @@ spec:
         {{- include "er-platform.podSecurityContext" . | nindent 8 }}
       containers:
         - name: schema-migrate
-          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.api) }}
+          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.migrator) }}
           command: ["er-server", "migrate", "--expect-additive"]
           securityContext:
             {{- include "er-platform.containerSecurityContext" . | nindent 12 }}
