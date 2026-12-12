@@ -9,6 +9,7 @@ import {
   nullabilityOffenders,
   stripNoise,
 } from "../../scripts/check-migrations.mjs";
+import { migrateWithRetries } from "../../scripts/db-migrate.mjs";
 
 /**
  * The gate in `scripts/check-migrations.mjs` asserts that every committed
@@ -238,5 +239,51 @@ describe("the helpers behave on their own", () => {
     );
     expect(exempt).toBe(true);
     expect(reason).toContain("the second line");
+  });
+});
+
+describe("migration lock retries", () => {
+  it("retries lock_timeout failures and returns the eventual result", async () => {
+    let calls = 0;
+    const result = await migrateWithRetries(
+      () => {
+        calls += 1;
+        if (calls < 3) {
+          return Promise.reject(Object.assign(new Error("lock timeout"), { code: "55P03" }));
+        }
+        return Promise.resolve("applied");
+      },
+      { delayMs: 0 },
+    );
+    expect(result).toBe("applied");
+    expect(calls).toBe(3);
+  });
+
+  it("does not retry a non-lock failure", async () => {
+    let calls = 0;
+    await expect(
+      migrateWithRetries(
+        () => {
+          calls += 1;
+          return Promise.reject(Object.assign(new Error("relation missing"), { code: "42P01" }));
+        },
+        { delayMs: 0 },
+      ),
+    ).rejects.toThrow("relation missing");
+    expect(calls).toBe(1);
+  });
+
+  it("stops after the bounded number of lock timeout attempts", async () => {
+    let calls = 0;
+    await expect(
+      migrateWithRetries(
+        () => {
+          calls += 1;
+          return Promise.reject(Object.assign(new Error("lock timeout"), { code: "55P03" }));
+        },
+        { attempts: 3, delayMs: 0 },
+      ),
+    ).rejects.toThrow("lock timeout");
+    expect(calls).toBe(3);
   });
 });

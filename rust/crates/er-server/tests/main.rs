@@ -113,6 +113,7 @@ mod pg_lake_catalog_schema;
 mod pg_launch_proof;
 mod pg_lead_convert;
 mod pg_lexicon;
+mod pg_lock_safe;
 mod pg_mass_update;
 mod pg_merge_apply;
 mod pg_merge_group;

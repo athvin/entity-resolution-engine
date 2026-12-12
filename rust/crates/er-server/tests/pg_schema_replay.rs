@@ -1,11 +1,11 @@
-//! `ensure_schema` against a LIVE OLDER store (behind `ER_TEST_PG_DSN`): the
-//! baseline replay carries indexes over columns the reconciler has not added
-//! yet, and on a store from before those columns existed the CREATE must be
-//! deferred past the reconcile rather than failing the boot. Found the hard
-//! way: the dev stack's control-plane volume predated the dataset columns and
-//! `er-server migrate` died with `column "dataset_id" does not exist` — a
-//! fresh database can never reproduce this, because there the baseline creates
-//! every table already carrying its full column set. Run with:
+//! `ensure_schema` against a LIVE OLDER store (behind `ER_TEST_PG_DSN`): table
+//! constraints can reference columns the reconciler has not added yet, so those
+//! statements defer past the reconcile; secondary indexes follow in their own
+//! online phase. Found the hard way: the dev stack's control-plane volume
+//! predated the dataset columns and `er-server migrate` died with `column
+//! "dataset_id" does not exist` — a fresh database can never reproduce this,
+//! because there the baseline creates every table already carrying its full
+//! column set. Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test main pg_schema_replay
 //!
@@ -78,9 +78,9 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
 
     // ---- phase 2: the next boot heals the whole distance -------------------
     //
-    // Baseline replay (deferring every statement that needs the missing
-    // columns), reconcile (adding them back), the deferred statements, both
-    // fixups, and the convergence sweep — one call, no hand-holding.
+    // Baseline replay (deferring every constraint that needs the missing
+    // columns), reconcile (adding them back), the deferred statements, online
+    // indexes, both fixups, and the convergence sweep — one call.
     pg::ensure_schema(&mut client).await.unwrap();
 
     let healed: i64 = client
@@ -107,7 +107,7 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .get(0);
     assert!(
         lock_index,
-        "the per-dataset writer lock is one of the deferred statements and must come back"
+        "the per-dataset writer lock must come back in the online index phase"
     );
     let converged: i64 = client
         .query_one(

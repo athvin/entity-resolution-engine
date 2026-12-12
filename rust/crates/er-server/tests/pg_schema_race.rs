@@ -1,9 +1,9 @@
 //! Two processes ensuring the control-plane schema at once, against a LIVE
 //! OLDER store (behind `ER_TEST_PG_DSN`).
 //!
-//! `ensure_schema`'s module doc says the advisory lock exists because "the
-//! drop-then-recreate index idiom deadlocks without serialization". It is right,
-//! and for a while one phase did not take it. `ensure_schema` is six
+//! `ensure_schema` serializes schema mutation because the old drop-then-recreate
+//! index idiom deadlocked without it. For a while one phase did not take the
+//! advisory lock. `ensure_schema` is six
 //! transactions, not one, releasing the xact lock between each:
 //!
 //! | phase | work | advisory lock |
