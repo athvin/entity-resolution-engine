@@ -145,7 +145,13 @@ These are not style choices; relaxing one breaks the build image or the pod.
 
 ## Dependencies
 
-**Use `cargo add`**, never hand-edit `Cargo.toml`. Run it from `rust/`.
+**Use `cargo add` and `cargo remove`**, never hand-edit `Cargo.toml`. Run them
+from `rust/`.
+
+`make deps-check` runs cargo-machete over the workspace and fails on unused
+direct dependencies. Install the CI-pinned version locally with
+`cargo install cargo-machete --version 0.10.1 --locked`. The required Rust lint
+job runs the same check using the checksum-verified binary from `ci-tools`.
 
 Two pins are locked to another crate's choice and cannot be bumped
 independently:

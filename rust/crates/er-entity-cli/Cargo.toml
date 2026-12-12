@@ -23,7 +23,6 @@ anyhow = { workspace = true }
 # `diff`/`migrate` connect to the live stores; a small current-thread runtime
 # drives the async Postgres read from the otherwise-sync CLI.
 tokio = { workspace = true }
-tokio-postgres = { workspace = true }
 er-pg-tls = { path = "../er-pg-tls" }
 er-entity-lint = { version = "0.1.0", path = "../er-entity-lint" }
 duckdb.workspace = true

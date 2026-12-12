@@ -556,6 +556,8 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash scripts/ci/install-rust.sh --components
       - uses: ./.github/actions/ci-tools
+        with:
+          tools: mold sccache cargo-machete
       - name: Export GitHub cache credentials for Dependabot
         if: env.SCCACHE_GHA_ENABLED == 'on'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -575,6 +577,8 @@ jobs:
       # is the publish rename. The `coverage` job keeps rust-cache and repairs
       # the tree instead — its step carries the full mechanism. See also this
       # file's header.
+      - name: unused direct dependencies
+        run: cargo machete --with-metadata
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: rustdoc (deny warnings)

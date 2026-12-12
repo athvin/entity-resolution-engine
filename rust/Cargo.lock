@@ -2011,7 +2011,6 @@ dependencies = [
  "dedupe-core",
  "duckdb",
  "er-obs",
- "serde",
  "serde_json",
 ]
 
@@ -2019,7 +2018,6 @@ dependencies = [
 name = "dedupe-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "criterion",
  "duckdb",
  "er-span",
@@ -2392,7 +2390,6 @@ dependencies = [
  "er-schema",
  "er-sql-check",
  "tokio",
- "tokio-postgres",
 ]
 
 [[package]]
@@ -2532,7 +2529,6 @@ dependencies = [
  "er-reconcile",
  "er-standardize",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2589,7 +2585,6 @@ name = "er-profile"
 version = "0.1.0"
 dependencies = [
  "dedupe-core",
- "serde",
  "serde_json",
 ]
 
