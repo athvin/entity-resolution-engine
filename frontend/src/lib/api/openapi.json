@@ -933,8 +933,7 @@
                       }
                     ]
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1036,8 +1035,7 @@
                   "pod_uid": {
                     "type": "string"
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1195,8 +1193,7 @@
                       }
                     ]
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1320,8 +1317,7 @@
                   "pod_uid": {
                     "type": "string"
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },

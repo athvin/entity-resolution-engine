@@ -18,9 +18,9 @@ use serde::Deserialize;
 
 /// The journal wire body. Flat, because the OpenAPI derivation describes
 /// plain structs: `op` selects which of the optional fields are required, and
-/// `parse` refuses any other combination before anything is stored.
+/// `parse` refuses any other combination before anything is stored. Unknown
+/// fields are ignored for N/N-1 compatibility; new optional fields use defaults.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct AttemptRemote {
     /// `acquire`, `session`, `request`, `unknown` or `release`.
     op: String,
@@ -498,13 +498,14 @@ mod tests {
             serde_json::json!({"op":"session","id":id,"pod_uid":"p"}),
             serde_json::json!({"op":"release","id":id,"phase":"unknown"}),
             serde_json::json!({"op":"release","id":id}),
-            serde_json::json!({"op":"release","id":id,"phase":"committed","sql":"x"}),
             serde_json::json!({"op":"replay","id":id}),
         ] {
             assert!(wire(bad.clone()).is_err(), "{bad}");
         }
         assert!(matches!(
-            wire(serde_json::json!({"op":"release","id":id,"phase":"not_executed"})),
+            wire(
+                serde_json::json!({"op":"release","id":id,"phase":"not_executed","future_field":true})
+            ),
             Ok(Journal::Release {
                 phase: "not_executed",
                 ..

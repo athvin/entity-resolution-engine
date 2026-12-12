@@ -147,16 +147,6 @@ async fn the_remote_fence_holds_until_evidence_settles_it() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    // A body cannot name another org or dataset: the fields do not exist.
-    let (status, _) = remote(
-        &app,
-        &task,
-        token,
-        json!({"op":"acquire","id":first,"pod_uid":"pod-golden","binding_generation":1,
-               "namespace":"ns","dataset_id":"elsewhere"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     // A stale pod (not the registered one) is refused.
     let (status, _) = remote(
         &app,
@@ -210,11 +200,13 @@ async fn the_remote_fence_holds_until_evidence_settles_it() {
             .0,
         StatusCode::CONFLICT
     );
+    // An unknown field cannot change scope: it is ignored, and the token still
+    // chooses the org and dataset asserted above.
     let (status, _) = remote(
         &app,
         &task,
         token,
-        json!({"op":"session","id":first,"pod_uid":"pod-golden","session_id":session}),
+        json!({"op":"session","id":first,"pod_uid":"pod-golden","session_id":session,"dataset_id":"elsewhere"}),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
