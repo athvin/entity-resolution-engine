@@ -311,6 +311,12 @@ resource "aws_lb_target_group" "web" {
   # calls drain first, then the API stops accepting new work.
   deregistration_delay = 45
 
+  stickiness {
+    enabled         = true
+    type            = "lb_cookie"
+    cookie_duration = 300
+  }
+
   tags = {
     Name = "er-prod-web"
   }

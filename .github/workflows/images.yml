@@ -236,6 +236,9 @@ jobs:
       - name: Resolve the image tag (full sha of the built ref)
         id: tag
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Stage the previous build's static chunks
+        if: matrix.image == 'er-web'
+        run: bash scripts/ci/images-previous-static.sh
       # The context is `frontend` because frontend/Dockerfile's COPY paths are
       # directory-relative (it says so in its own header), and pnpm comes from
       # corepack reading `packageManager` — the same single pin the CI gate uses.
@@ -248,6 +251,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ env.ECR }}/${{ matrix.image }}:${{ steps.tag.outputs.sha }}
+          build-args: GIT_SHA=${{ steps.tag.outputs.sha }}
           cache-from: "type=registry,ref=${{ env.ECR }}/er-buildcache:er-web"
           # The two targets share the builder. Only the web leg updates the layer cache.
           cache-to: "${{ matrix.image == 'er-web' && format('type=registry,ref={0}/er-buildcache:er-web,mode=max,image-manifest=true,oci-mediatypes=true', env.ECR) || '' }}"
@@ -305,6 +309,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           target: ${{ matrix.target || '' }}
+          build-args: GIT_SHA=${{ github.sha }}
           platforms: linux/amd64
           # The whole point: prove the build, publish nothing. No `load`
           # either — nothing here runs the image, and loading a multi-GB
