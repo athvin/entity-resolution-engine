@@ -1,9 +1,8 @@
 //! Outbound webhook delivery (the send side of `webhooks.py`): sign an event
 //! payload with the subscriber's HMAC-SHA256 secret and POST it to the
 //! registered URL. Registration (CRUD) lives in `lib.rs`/`pg.rs`; this is the
-//! delivery. [`emit_job_event`] is the in-process emit the dispatcher fires
-//! after a job settles — a standalone outbox-draining daemon (retries,
-//! backoff) is the infra-bound piece and is not built here.
+//! delivery. [`emit_job_event`] records the event in the job-settle transaction;
+//! the dispatcher's outbox drain performs retries and backoff afterward.
 
 // `KeyInit` is explicit since hmac 0.13 (the digest-0.11 line): `new_from_slice`
 // moved out of what `Mac` alone brings into scope.
@@ -267,7 +266,7 @@ async fn post(
 /// inline path this one CAN fail meaningfully — failing to record an event is
 /// worth knowing about, where failing to reach one subscriber is not.
 pub async fn emit(
-    pg_client: &tokio_postgres::Client,
+    pg_client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     org_name: &str,
@@ -545,22 +544,24 @@ pub fn job_event_data(
 /// # Errors
 /// Propagates the Postgres subscriber lookup or insert error.
 pub async fn emit_job_event(
-    pg_client: &tokio_postgres::Client,
+    pg_client: &impl tokio_postgres::GenericClient,
     job: &crate::Job,
     run_snapshot: Option<i64>,
 ) -> Result<Vec<er_entities::webhook_delivery::WebhookDelivery>, tokio_postgres::Error> {
     let event_type = format!("job.{}", job.state);
     // Subscribers key on the org's id; the payload names the org (the public
     // handle), resolved from the job's org_id.
-    let org_name = crate::pg::get_org_by_id(pg_client, &job.org_id)
+    let org_name = er_entities::org::read::by_id(pg_client, &job.org_id)
         .await?
-        .map_or_else(|| job.org_id.clone(), |o| o.name);
+        .into_iter()
+        .next()
+        .map_or_else(|| job.org_id.clone(), |org| org.name);
     let dataset_name = match job.dataset_id.as_deref() {
-        Some(id) => crate::pg::get_dataset_by_id(pg_client, id)
-            .await
-            .ok()
-            .flatten()
-            .map(|d| d.name),
+        Some(id) => er_entities::dataset::read::by_id(pg_client, id)
+            .await?
+            .into_iter()
+            .next()
+            .map(|dataset| dataset.name),
         None => None,
     };
     let data = job_event_data(job, &org_name, dataset_name.as_deref(), run_snapshot);

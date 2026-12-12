@@ -1701,13 +1701,17 @@ ORDER BY heartbeat_at
 
 pub mod update {
     //! @generated query functions for this entity + operation.
-    /// A new dispatcher epoch takes ownership of every live claimed row at start-up, after the job half (§6.6).
+    /// A new dispatcher epoch takes ownership of every live claimed row at start-up, after the job half (§6.6). Control tasks run inside the old dispatcher, so a running control row returns to scheduled and is claimed again; pod rows retain their external execution state for reconciliation.
     pub async fn adopt(
         client: &impl ::tokio_postgres::GenericClient,
         owner_epoch: &str,
     ) -> ::std::result::Result<Vec<super::TaskInstance>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.task_instances
-SET owner_epoch = $1, updated_at = now()
+SET state = CASE WHEN kind = 'control' AND state = 'running' THEN 'scheduled' ELSE state END,
+    started_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE started_at END,
+    heartbeat_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE heartbeat_at END,
+    owner_epoch = $1,
+    updated_at = now()
 WHERE live IS TRUE AND state IN ('queued', 'running', 'restarting', 'canceling')
 RETURNING
   id,

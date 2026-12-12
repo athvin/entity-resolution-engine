@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**95 entities, 504 declared statements.**
+**96 entities, 507 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -78,6 +78,7 @@ through a typed query function.
 | `lake_schema_migration` | `schema_migrations` | duckdb | `id` | — | — |
 | `lead_conversion` | `lead_conversions` | postgres | `id` | — | — |
 | `lead_conversion_apply` | `lead_conversion_applies` | postgres | `id` | — | — |
+| `mail_delivery` | `mail_deliveries` | postgres | `id` | — | — |
 | `match_score` | `match_scores` | duckdb | `id` | `rec_a_key, rec_b_key, model_version, tf_snapshot_id` | — |
 | `matching_model` | `matching_models` | postgres | `id` | `dataset_id, name, version` | yes |
 | `merge_apply` | `merge_applies` | postgres | `id` | — | — |
@@ -178,6 +179,7 @@ Declared statements per entity and operation:
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |
+| `mail_delivery` | 1 | 0 | 2 | 0 |
 | `match_score` | 0 | 8 | 3 | 0 |
 | `matching_model` | 1 | 4 | 1 | 0 |
 | `merge_apply` | 1 | 2 | 2 | 0 |

@@ -404,13 +404,15 @@ ORDER BY created_at
 
 pub mod update {
     //! @generated query functions for this entity + operation.
-    /// Record that the scheduler tick enqueued this schedule's job. Observability only — the firing itself is made exactly-once by the job's idempotency key, not by this column.
+    /// Record the logical firing minute, including when a crash replay finds its idempotent job already present. The next tick resumes after this minute; the job key still makes each firing unique across replicas.
     pub async fn mark_enqueued(
         client: &impl ::tokio_postgres::GenericClient,
+        fired_at: ::chrono::DateTime<::chrono::Utc>,
         schedule_id: &str,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
-        const SQL: &str = "UPDATE public.schedules SET last_enqueued_at = now(), updated_at = now()
-WHERE id = $1
+        const SQL: &str = "UPDATE public.schedules
+SET last_enqueued_at = GREATEST(last_enqueued_at, $1), updated_at = now()
+WHERE id = $2
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -420,7 +422,8 @@ WHERE id = $1
             "schedules",
             SQL,
         );
-        let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&schedule_id])).await;
+        let __result =
+            ::er_span::instrument(&__span, client.execute(SQL, &[&fired_at, &schedule_id])).await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

@@ -90,6 +90,8 @@ mod pg_ddl_log;
 mod pg_delivery_ordering;
 mod pg_delivery_provenance;
 mod pg_delivery_replay;
+mod pg_dispatcher_recovery;
+mod pg_dispatcher_sigkill;
 mod pg_drain;
 mod pg_drain_dispatcher;
 #[cfg(feature = "disposable-proof")]

@@ -260,8 +260,9 @@ dispatcher:
   # UTC). The new pod was serving in 4s; the run finished all eight stages
   # `succeeded` in 52s, every stage `launches == 1` (adopted, not relaunched),
   # and no job or task row was left `dispatching`/`running` afterwards. The
-  # drain is seconds; 60s stands.
-  terminationGracePeriodSeconds: 60
+  # One webhook drain alone can take 8 × 10s. Ten minutes also covers the
+  # executor and recovery passes that share the same sequential loop.
+  terminationGracePeriodSeconds: 600
   resources:
     # The dispatcher claims, plans, runs the executor's passes and the watch,
     # and runs control tasks — all Postgres writes. It opens no lake: the

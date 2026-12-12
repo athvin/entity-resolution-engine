@@ -1183,14 +1183,17 @@ GROUP BY resource_class
 
 pub mod update {
     //! @generated query functions for this entity + operation.
-    /// A new dispatcher epoch takes ownership of every live run at start-up (replicas: 1, Recreate: the old process finished or died), enumerating jobs before their task rows (§6.6).
+    /// A new dispatcher epoch takes ownership of every live run at start-up (replicas: 1, Recreate: the old process finished or died). A job killed between its committed dispatching claim and its planning transaction returns to queued so the writer slot cannot strand it.
     pub async fn adopt(
         client: &impl ::tokio_postgres::GenericClient,
         owner_epoch: &str,
     ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.jobs
-SET owner_epoch = $1, updated_at = now()
-WHERE state IN ('running', 'canceling')
+SET state = CASE WHEN state = 'dispatching' THEN 'queued' ELSE state END,
+    owner_epoch = CASE WHEN state = 'dispatching' THEN owner_epoch ELSE $1 END,
+    not_before = CASE WHEN state = 'dispatching' THEN NULL ELSE not_before END,
+    updated_at = now()
+WHERE state IN ('dispatching', 'running', 'canceling')
 RETURNING
   id,
   org_id,

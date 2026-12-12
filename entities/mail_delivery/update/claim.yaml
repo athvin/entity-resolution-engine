@@ -1,0 +1,9 @@
+kind: statement
+operation: update
+mode: partial
+description: "Claim the oldest due report with SKIP LOCKED. A crashed sender leaves a pending row that a later dispatcher can retry."
+params: []
+returns: entity
+
+scope: internal
+scope_reason: "Internal outbox operation; the stored job and org establish authorization."

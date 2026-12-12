@@ -1,6 +1,9 @@
 UPDATE public.jobs
-SET owner_epoch = $owner_epoch, updated_at = now()
-WHERE state IN ('running', 'canceling')
+SET state = CASE WHEN state = 'dispatching' THEN 'queued' ELSE state END,
+    owner_epoch = CASE WHEN state = 'dispatching' THEN owner_epoch ELSE $owner_epoch END,
+    not_before = CASE WHEN state = 'dispatching' THEN NULL ELSE not_before END,
+    updated_at = now()
+WHERE state IN ('dispatching', 'running', 'canceling')
 RETURNING
   id,
   org_id,
