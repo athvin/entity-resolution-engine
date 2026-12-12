@@ -19,9 +19,9 @@ set -euo pipefail
 : "${CI_NAMESPACE:?CI_NAMESPACE must be set}"
 : "${LIVE:?LIVE must name the colour being retired}"
 
-# Count established HTTP sockets from the pod itself. The BFF sees both the
-# browser connection and any upstream response still in flight, so port 8000
-# belongs here as well as the three public listeners.
+# Count established sockets on the external listeners. The BFF retains an idle
+# loopback connection to er-server:8000 indefinitely, while every response that
+# API connection carries has a corresponding external listener to observe.
 connection_count() {
 	local pod="$1"
 	kubectl -n "$CI_NAMESPACE" exec "$pod" -c er-web -- node -e '
@@ -34,7 +34,7 @@ for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
     const fields = line.trim().split(/\s+/);
     if (fields.length < 4 || fields[3] !== "01") continue;
     const port = Number.parseInt(fields[1].split(":").pop(), 16);
-    if ([3000, 8000, 8001, 8002].includes(port)) count += 1;
+    if ([3000, 8001, 8002].includes(port)) count += 1;
   }
 }
 process.stdout.write(String(count));
