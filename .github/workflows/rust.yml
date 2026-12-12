@@ -1420,7 +1420,7 @@ jobs:
         # have to be distinguishable in the log.
         working-directory: ${{ github.workspace }}
         run: bash scripts/ci/duckdb-cache-repair.sh
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-llvm-cov
       - name: Cache DuckDB extensions
