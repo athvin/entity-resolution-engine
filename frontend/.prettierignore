@@ -4,6 +4,7 @@ out/
 coverage/
 playwright-report/
 test-results/
+previous-static/
 dev/.state/
 drizzle/
 pnpm-lock.yaml

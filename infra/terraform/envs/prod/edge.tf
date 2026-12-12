@@ -309,6 +309,12 @@ resource "aws_lb_target_group" "web" {
   # drain buys nothing; 30s is enough for in-flight requests to finish.
   deregistration_delay = 30
 
+  stickiness {
+    enabled         = true
+    type            = "lb_cookie"
+    cookie_duration = 300
+  }
+
   tags = {
     Name = "er-prod-web"
   }

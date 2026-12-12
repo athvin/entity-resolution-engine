@@ -9,6 +9,7 @@
 
 # ---- builder ----
 FROM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS builder
+ARG GIT_SHA=development
 WORKDIR /app
 RUN corepack enable
 
@@ -21,7 +22,8 @@ COPY . .
 # ER_WEB_STANDALONE flips `output: "standalone"` on in next.config.ts for this
 # build only; the dev stack never sets it.
 ENV ER_WEB_STANDALONE=1 \
-    NEXT_TELEMETRY_DISABLED=1
+    NEXT_TELEMETRY_DISABLED=1 \
+    GIT_SHA=$GIT_SHA
 RUN pnpm build
 # Compile the public pages into the same artifact staged by the browser listener.
 RUN node scripts/build-marketing-preview.mjs --production
@@ -54,6 +56,8 @@ COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 COPY --from=builder --chown=node:node /app/public ./public
 # The workspace bundle is copied into the browser listener's read-only asset mount.
 COPY --from=builder --chown=node:node /app/out/workspace ./workspace
+COPY --chown=node:node previous-static /previous-static
+RUN cp -R /previous-static/. /app/.next/static/ && rm -rf /previous-static
 USER node
 # Exercise OpenSSL startup and bundle traversal as the deployed non-root user.
 RUN node -e "require('node:fs').readFileSync('/etc/ssl/rds/global-bundle.pem')"
