@@ -109,6 +109,7 @@ mod pg_history;
 mod pg_http;
 mod pg_ignore_words;
 mod pg_imports;
+mod pg_index_reconciliation;
 mod pg_job_failure;
 mod pg_key_telemetry;
 mod pg_labels;

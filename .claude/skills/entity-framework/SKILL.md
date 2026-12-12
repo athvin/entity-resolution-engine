@@ -83,7 +83,17 @@ default, add a missing default, or recreate a history companion/trigger),
 refuses everything else
 with `ERR_SCHEMA_BREAKING`, and writes one `applied` row per statement to that
 store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`
-row marks a new catalog version that found the store current). Where it runs:
+row marks a new catalog version that found the store current). Postgres secondary
+indexes have a separate online phase: live definitions come from `pg_index` and
+`pg_get_indexdef`, normalized against the generated `CREATE INDEX` spelling.
+Missing or invalid indexes and same-name definition changes converge; fresh tables
+use ordinary transactional DDL, existing tables use `CREATE/DROP INDEX
+CONCURRENTLY` outside a transaction under the index-build advisory lock. An
+undeclared live index is ahead/operator-owned and is never dropped merely because
+the current catalog omits it. A hand-written migration may approve an exact
+`(relation, name)` removal through `ensure_schema_with_approved_index_removals`;
+constraint-backed and cross-relation collisions are refused. Every applied index
+statement is ledgered. Where it runs:
 `ensure_schema` at boot and the pre-upgrade control-plane hook (`public.*`); the start
 of every lake job, provisioning, and the deploy's `er-server migrate-tenants`
 sweep. A pre-upgrade `--plan` checks every lake read-only; the post-cutover
