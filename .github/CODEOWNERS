@@ -1,0 +1,18 @@
+# Code that decides what runs in CI with this repository's secrets.
+#
+# A workflow on `main` runs with every repo-level secret, so a change to one is
+# a change to who can read them. Paired with a `main` ruleset that requires a
+# code owner's review, nothing below merges without one of these people
+# approving it. `scripts/ci/` and the Makefile are listed because workflows run
+# them: editing them changes what a workflow does as surely as editing the YAML.
+#
+# This file guards merges only. A pull request's own workflow still runs before
+# review; what keeps secrets from it is fork PRs receiving none, Write access
+# limited to the people below, and environment-scoped secrets.
+#
+# Every human contributor as of 2026-12-12. A name here must have Write access,
+# or GitHub ignores the line.
+
+/.github/       @athvin @bmoore813 @danielgerhart
+/scripts/ci/    @athvin @bmoore813 @danielgerhart
+/Makefile       @athvin @bmoore813 @danielgerhart
