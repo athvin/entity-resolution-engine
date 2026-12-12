@@ -18,6 +18,7 @@
 #
 # Inputs (env): CI_NAMESPACE, LIVE, TARGET, FIRST, LIVE_MANIFEST,
 # NEW_API, NEW_WEB, NEW_WORKSPACE_ASSETS, FS, AP, BROWSER_AP, MIGRATION_HELM_TIMEOUT_MINUTES.
+# WEB_REPLICAS defaults to 2; the capacity-constrained dev deploy sets it to 1.
 set -euo pipefail
 
 # §3.5's refusal, at the boundary where it cannot be bypassed: a deploy passes
@@ -43,7 +44,7 @@ args=(
 	--set "efs.accessPointId=$AP"
 	--set "efs.browserAssetsAccessPointId=${BROWSER_AP:?browser release access point is required}"
 	--set "color.active=$LIVE"
-	--set "color.$TARGET.replicas=1"
+	--set "color.$TARGET.replicas=${WEB_REPLICAS:-2}"
 	--set "color.$TARGET.customerApi=true"
 	--set "color.$TARGET.browserApp=true"
 	--set "color.$TARGET.api.digest=$NEW_API"

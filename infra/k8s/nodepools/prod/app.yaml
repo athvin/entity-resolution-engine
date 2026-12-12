@@ -3,11 +3,9 @@
 # ON-DEMAND ONLY, which is the one thing that differs from dev/app.yaml. §5's
 # table says "spot in dev, on-demand in prod", and the reason is the pods rather
 # than the money: `er-dispatcher` runs `replicas: 1` with a `Recreate` strategy
-# and holds the only Job-create RBAC in the cluster, and the web+api pod is a
-# single merged pod behind a blue/green cutover. A spot reclaim gives two
-# minutes' notice and then takes the serving pod with it — there is no second
-# replica to carry the traffic, so the interruption is an outage rather than a
-# rescheduling event.
+# and holds the only Job-create RBAC in the cluster. The web+api colour has
+# two replicas, but a spot reclaim can still interrupt its rolling replacement
+# and running tasks, so the pool stays on-demand.
 #
 # That is also why `capacity-type` lists ONE value instead of putting
 # `on-demand` second as a fallback. Karpenter prefers spot when both are

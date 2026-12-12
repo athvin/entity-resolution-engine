@@ -1,0 +1,20 @@
+{{- range $color := list "blue" "green" }}
+{{- $spec := index $.Values.color $color }}
+{{- if and (eq $color $.Values.color.active) (gt (int $spec.replicas) 0) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-api-{{ $color }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: web-api
+    app.kubernetes.io/component: web-api
+    {{- include "er-platform.labels" $ | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 6 }}
+{{- end }}
+{{- end }}
