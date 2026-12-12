@@ -75,9 +75,9 @@ spec:
       # serving — and this budget has to cover sleep + drain or the kubelet
       # SIGKILLs mid-drain and undoes the whole thing.
       #
-      # er-web gets SIGTERM after 5s and has 30s to drain. er-server gets it
-      # after 45s, once those upstream calls have finished, and retains 75s.
-      terminationGracePeriodSeconds: 120
+      # er-web gets SIGTERM after 5s and er-server after 45s. Retirement first
+      # waits for established sockets to drain, with a matching one-hour bound.
+      terminationGracePeriodSeconds: 3600
       securityContext:
         {{- include "er-platform.podSecurityContext" $ | nindent 8 }}
       # Copy this colour's shell locally, then publish its hashed assets to

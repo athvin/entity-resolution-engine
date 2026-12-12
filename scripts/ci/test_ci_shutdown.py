@@ -18,7 +18,7 @@ class ShutdownContract(unittest.TestCase):
         documents = [doc for doc in yaml.safe_load_all(rendered) if doc]
         deployment = next(doc for doc in documents if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "web-api-blue")
         spec = deployment["spec"]["template"]["spec"]
-        self.assertEqual(spec["terminationGracePeriodSeconds"], 120)
+        self.assertEqual(spec["terminationGracePeriodSeconds"], 3600)
         containers = {container["name"]: container for container in spec["containers"]}
         self.assertEqual(containers["er-web"]["lifecycle"]["preStop"]["sleep"]["seconds"], 5)
         self.assertEqual(containers["er-server"]["lifecycle"]["preStop"]["sleep"]["seconds"], 45)
