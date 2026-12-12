@@ -2218,12 +2218,16 @@ pub async fn due_schedules(
     er_entities::schedule::read::due(client).await
 }
 
-/// Stamp `last_enqueued_at` after a tick enqueued this schedule's job.
+/// Advance a schedule's durable cursor through its logical firing minute.
 ///
 /// # Errors
 /// Propagates the update error.
-pub async fn mark_schedule_enqueued(client: &Client, schedule_id: &str) -> Result<(), PgError> {
-    er_entities::schedule::update::mark_enqueued(client, schedule_id).await?;
+pub async fn mark_schedule_enqueued(
+    client: &Client,
+    schedule_id: &str,
+    fired_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(), PgError> {
+    er_entities::schedule::update::mark_enqueued(client, fired_at, schedule_id).await?;
     Ok(())
 }
 
@@ -2314,7 +2318,7 @@ pub async fn list_webhooks(
 /// # Errors
 /// Propagates the query error.
 pub async fn webhooks_for_delivery(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     event_type: &str,

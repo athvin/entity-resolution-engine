@@ -1,5 +1,9 @@
 UPDATE public.task_instances
-SET owner_epoch = $owner_epoch, updated_at = now()
+SET state = CASE WHEN kind = 'control' AND state = 'running' THEN 'scheduled' ELSE state END,
+    started_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE started_at END,
+    heartbeat_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE heartbeat_at END,
+    owner_epoch = $owner_epoch,
+    updated_at = now()
 WHERE live IS TRUE AND state IN ('queued', 'running', 'restarting', 'canceling')
 RETURNING
   id,

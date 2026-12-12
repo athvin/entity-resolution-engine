@@ -228,7 +228,7 @@ pub struct Executor {
     client: Client,
     api: Arc<dyn PodApi>,
     cfg: ExecutorConfig,
-    /// Outbound mail for the run report the settle sends. Built here rather
+    /// Outbound mail for the durable run-report drain. Built here rather
     /// than handed in so `connect`'s signature stays what the integration
     /// tests already call; with no SES configuration this is the `off` mailer
     /// and `send` is a no-op.
@@ -333,6 +333,12 @@ impl Executor {
         for (name, result) in [
             ("cancel sweep", self.cancel_sweep().await),
             ("readiness pass", self.readiness_pass().await),
+            (
+                "mail outbox drain",
+                crate::mail::drain(&self.client, &self.mailer, 8)
+                    .await
+                    .map(|count| count > 0),
+            ),
             ("control pass", self.control_pass().await),
             ("launcher", self.launch_pass().await),
             ("zombie sweep", self.zombie_sweep().await),
@@ -480,6 +486,30 @@ impl Executor {
                 rows.into_iter().next()
             }
         };
+        if let Some(settled) = settled.as_ref() {
+            let finish_doc = live
+                .get("finish")
+                .and_then(|row| row.output.as_ref())
+                .and_then(|out| out.get("doc"));
+            let run_snapshot = finish_doc
+                .and_then(|doc| doc.get("snapshot"))
+                .and_then(serde_json::Value::as_i64);
+            webhook::emit_job_event(&tx, settled, run_snapshot).await?;
+            let pairs: Vec<(String, i64)> = finish_doc
+                .and_then(|doc| doc.get("entity_counts"))
+                .and_then(|value| {
+                    serde_json::from_value::<Vec<crate::dags::plans::EntityCount>>(value.clone())
+                        .ok()
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|count| (count.event_type, count.n))
+                .collect();
+            if !pairs.is_empty() {
+                crate::dispatcher::emit_entity_aggregates(&tx, settled, &pairs).await?;
+            }
+            crate::mail::record_run_report(&tx, settled, &pairs).await?;
+        }
         tx.commit().await?;
         if let Some(settled) = settled {
             worked = true;
@@ -489,46 +519,6 @@ impl Executor {
                 er.state = %settled.state,
                 "the job settled"
             );
-            // The snapshot holding a run's results crosses in `finish`'s
-            // output for the same reason the counts below do: this process
-            // cannot open a lake (#1232).
-            let finish_doc = live
-                .get("finish")
-                .and_then(|row| row.output.as_ref())
-                .and_then(|out| out.get("doc"));
-            let run_snapshot = finish_doc
-                .and_then(|doc| doc.get("snapshot"))
-                .and_then(serde_json::Value::as_i64);
-            let _ = webhook::emit_job_event(&self.client, &settled, run_snapshot).await;
-            // The entity-event aggregate (O3c-2), which the legacy arm emitted
-            // from `run_job`'s tail. It is NOT part of `emit_job_event`: that
-            // sends one `job.*` per outcome, while this sends at most one
-            // `entity.*` per kind.
-            //
-            // The counts come from `finish`'s durable output rather than from a
-            // lake read here, because this process cannot open a lake. Reading
-            // them off the row map costs nothing — the readiness pass already
-            // loaded it.
-            //
-            // Absent for every kind with no `finish` task, and that is correct:
-            // `lake_maintain`, `train` and `profile` reconcile no entities, so
-            // there is nothing to announce.
-            let pairs: Vec<(String, i64)> = live
-                .get("finish")
-                .and_then(|row| row.output.as_ref())
-                .and_then(|out| out.get("doc"))
-                .and_then(|doc| doc.get("entity_counts"))
-                .and_then(|v| {
-                    serde_json::from_value::<Vec<crate::dags::plans::EntityCount>>(v.clone()).ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|c| (c.event_type, c.n))
-                .collect();
-            if !pairs.is_empty() {
-                crate::dispatcher::emit_entity_aggregates(&self.client, &settled, &pairs).await;
-            }
-            self.send_run_report(&settled, &pairs).await;
             // Last, and only for a run that computed a review band: the
             // dataset's AI review, when its policy and the org's switch both
             // allow one (#1613). Idempotent per run, best-effort — the run
@@ -540,52 +530,6 @@ impl Executor {
             crate::result_delivery::enqueue_after_run(&self.client, &settled).await;
         }
         Ok(worked)
-    }
-
-    /// The run report for a settled job, one message per configured recipient.
-    ///
-    /// This rides the settle last, after the outcome webhook and the entity
-    /// aggregate, because a subscriber watching all three should see the
-    /// outcome first.
-    ///
-    /// It belongs here rather than only in the legacy arm, and that was a real
-    /// gap: `run_report_messages` had exactly one caller, `dispatch_claimed`,
-    /// while the deploy routed every kind to this executor. So the report had
-    /// already stopped being sent in dev and in production — nothing reported
-    /// it, because a mail that is not sent looks identical to a tenant who
-    /// never configured one. Deleting the arm (#645) would have made that
-    /// permanent and silent.
-    ///
-    /// Best-effort throughout, exactly as it was: the job's outcome is already
-    /// persisted, and reporting an outcome is not part of producing it. A
-    /// tenant with no `ER_RUN_REPORT_TO`, or a kind no steward waits on, sends
-    /// nothing — `run_report_messages` owns those rules and is unit-tested
-    /// without a mailer.
-    async fn send_run_report(&self, settled: &Job, entity_counts: &[(String, i64)]) {
-        // The org is read for its name and `env`; a job whose org has vanished
-        // simply sends nothing.
-        let org = match pg::get_org_by_id(&self.client, &settled.org_id).await {
-            Ok(Some(org)) => org,
-            Ok(None) => return,
-            Err(e) => {
-                tracing::warn!(er.job_id = %settled.id, error = %e, "the run report was skipped: reading the org failed");
-                return;
-            }
-        };
-        for message in
-            crate::dispatcher::run_report_messages(&org.name, &org.env, settled, entity_counts)
-        {
-            if let Err(e) = self.mailer.send(&message).await {
-                tracing::warn!(
-                    er.job_id = %settled.id,
-                    error = %e,
-                    // `message.to` is deliberately NOT a field: it is a
-                    // recipient address, and §10.4 keeps plaintext email off
-                    // anything exportable.
-                    "sending the run report failed"
-                );
-            }
-        }
     }
 
     // ---- control tasks ------------------------------------------------------

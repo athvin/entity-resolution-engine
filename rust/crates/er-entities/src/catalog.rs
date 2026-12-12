@@ -2422,6 +2422,91 @@ indexes:
 "#,
     ),
     (
+        "mail_delivery",
+        r#"kind: entity
+version: 1
+name: mail_delivery
+relation: mail_deliveries
+description: "A durable run-report email recorded in the job-settle transaction and sent later by the dispatcher."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "The settled job this report describes."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant whose report this is."
+  - name: recipient
+    type: varchar
+    nullable: false
+    description: "Destination email address."
+  - name: template
+    type: varchar
+    nullable: false
+    description: "The mail template used when sending."
+  - name: params
+    type: json
+    nullable: false
+    description: "Exact template parameters recorded at settlement."
+  - name: state
+    type: varchar
+    nullable: false
+    default: "'pending'"
+    accepted_values: [pending, sent, failed]
+    description: "Delivery state; pending rows are retried with backoff."
+  - name: attempt
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Send attempts claimed."
+  - name: max_attempts
+    type: bigint
+    nullable: false
+    default: "6"
+    description: "Attempts before a retryable failure becomes terminal."
+  - name: next_attempt_at
+    type: timestamp
+    description: "When this row next becomes claimable."
+  - name: error
+    type: varchar
+    description: "Sanitized reason for the latest unsuccessful attempt."
+  - name: sent_at
+    type: timestamp
+    description: "When the transport accepted the message."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: now()
+    volatile: true
+    description: "When the settle transaction recorded the report."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: now()
+    volatile: true
+    description: "When the delivery state last changed."
+indexes:
+  - name: mail_deliveries_org_recent
+    columns: [org_id, created_at]
+  - name: mail_deliveries_one_report
+    columns: [job_id, recipient, template]
+    unique: true
+  - name: mail_deliveries_claimable
+    columns: [state, next_attempt_at]
+"#,
+    ),
+    (
         "match_score",
         r#"kind: entity
 version: 1

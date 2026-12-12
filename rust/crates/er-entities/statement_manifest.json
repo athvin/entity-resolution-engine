@@ -9358,7 +9358,7 @@
       "entity": "job",
       "operation": "update",
       "store": "public",
-      "sql": "UPDATE public.jobs\nSET owner_epoch = $1, updated_at = now()\nWHERE state IN ('running', 'canceling')\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  kind,\n  params,\n  state,\n  priority,\n  idempotency_key,\n  run_id,\n  attempt,\n  max_attempts,\n  error_class,\n  error_detail,\n  not_before,\n  created_by,\n  schedule_id,\n  resource_class,\n  trace_context,\n  structural_fingerprint,\n  policy_hash,\n  image_digest,\n  clear_number,\n  owner_epoch,\n  created_at,\n  updated_at,\n  started_at,\n  finished_at\n",
+      "sql": "UPDATE public.jobs\nSET state = CASE WHEN state = 'dispatching' THEN 'queued' ELSE state END,\n    owner_epoch = CASE WHEN state = 'dispatching' THEN owner_epoch ELSE $1 END,\n    not_before = CASE WHEN state = 'dispatching' THEN NULL ELSE not_before END,\n    updated_at = now()\nWHERE state IN ('dispatching', 'running', 'canceling')\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  kind,\n  params,\n  state,\n  priority,\n  idempotency_key,\n  run_id,\n  attempt,\n  max_attempts,\n  error_class,\n  error_detail,\n  not_before,\n  created_by,\n  schedule_id,\n  resource_class,\n  trace_context,\n  structural_fingerprint,\n  policy_hash,\n  image_digest,\n  clear_number,\n  owner_epoch,\n  created_at,\n  updated_at,\n  started_at,\n  finished_at\n",
       "params": [
         {
           "name": "owner_epoch",
@@ -11876,6 +11876,298 @@
         {
           "name": "detail",
           "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/mail_delivery/create/enqueue.sql",
+      "entity": "mail_delivery",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO public.mail_deliveries\n  (id, job_id, org_id, recipient, template, params)\nVALUES ($1, $2, $3, $4, $5, $6)\nON CONFLICT (job_id, recipient, template) DO NOTHING\nRETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_attempts,\n          next_attempt_at, error, sent_at, created_at, updated_at\n",
+      "params": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "recipient",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "template",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "params",
+          "type": "json",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "recipient",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "template",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "params",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "attempt",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "max_attempts",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/mail_delivery/update/claim.sql",
+      "entity": "mail_delivery",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE public.mail_deliveries\nSET attempt = attempt + 1, updated_at = now()\nWHERE id = (\n  SELECT d.id FROM public.mail_deliveries d\n  WHERE d.state = 'pending'\n    AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now())\n  ORDER BY d.created_at, d.id\n  FOR UPDATE SKIP LOCKED\n  LIMIT 1)\nRETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_attempts,\n          next_attempt_at, error, sent_at, created_at, updated_at\n",
+      "params": [],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "recipient",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "template",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "params",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "attempt",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "max_attempts",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/mail_delivery/update/settle.sql",
+      "entity": "mail_delivery",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE public.mail_deliveries\nSET state = CASE\n              WHEN $1 THEN 'sent'\n              WHEN $2 AND attempt < max_attempts THEN 'pending'\n              ELSE 'failed'\n            END,\n    next_attempt_at = CASE\n                        WHEN NOT $1 AND $2 AND attempt < max_attempts\n                        THEN now() + make_interval(\n                               secs => least(300, 5 * power(2, greatest(attempt - 1, 0)))::int)\n                        ELSE next_attempt_at\n                      END,\n    error = $3,\n    sent_at = CASE WHEN $1 THEN now() ELSE sent_at END,\n    updated_at = now()\nWHERE id = $4\nRETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_attempts,\n          next_attempt_at, error, sent_at, created_at, updated_at\n",
+      "params": [
+        {
+          "name": "delivered",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "retryable",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "delivery_id",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "recipient",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "template",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "params",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "attempt",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "max_attempts",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamp",
           "nullable": true
         },
         {
@@ -21168,8 +21460,13 @@
       "entity": "schedule",
       "operation": "update",
       "store": "public",
-      "sql": "UPDATE public.schedules SET last_enqueued_at = now(), updated_at = now()\nWHERE id = $1\n",
+      "sql": "UPDATE public.schedules\nSET last_enqueued_at = GREATEST(last_enqueued_at, $1), updated_at = now()\nWHERE id = $2\n",
       "params": [
+        {
+          "name": "fired_at",
+          "type": "timestamp",
+          "nullable": false
+        },
         {
           "name": "schedule_id",
           "type": "varchar",
@@ -25051,7 +25348,7 @@
       "entity": "task_instance",
       "operation": "update",
       "store": "public",
-      "sql": "UPDATE public.task_instances\nSET owner_epoch = $1, updated_at = now()\nWHERE live IS TRUE AND state IN ('queued', 'running', 'restarting', 'canceling')\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  job_id,\n  task_id,\n  seq,\n  try_number,\n  live,\n  archived_reason,\n  kind,\n  state,\n  trigger_rule,\n  upstream,\n  teardown,\n  segment,\n  resource_class,\n  next_resource_class,\n  escalated_from,\n  max_tries,\n  launches,\n  max_launches,\n  not_before,\n  input,\n  output,\n  outcome,\n  exit_code,\n  termination_reason,\n  error_class,\n  error_detail,\n  owner_epoch,\n  k8s_job_name,\n  pod_name,\n  pod_uid,\n  node_name,\n  image_digest,\n  snapshot_start,\n  snapshot_end,\n  counters,\n  trace_context,\n  token_hash,\n  scheduled_at,\n  queued_at,\n  started_at,\n  heartbeat_at,\n  finished_at,\n  created_at,\n  updated_at\n",
+      "sql": "UPDATE public.task_instances\nSET state = CASE WHEN kind = 'control' AND state = 'running' THEN 'scheduled' ELSE state END,\n    started_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE started_at END,\n    heartbeat_at = CASE WHEN kind = 'control' AND state = 'running' THEN NULL ELSE heartbeat_at END,\n    owner_epoch = $1,\n    updated_at = now()\nWHERE live IS TRUE AND state IN ('queued', 'running', 'restarting', 'canceling')\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  job_id,\n  task_id,\n  seq,\n  try_number,\n  live,\n  archived_reason,\n  kind,\n  state,\n  trigger_rule,\n  upstream,\n  teardown,\n  segment,\n  resource_class,\n  next_resource_class,\n  escalated_from,\n  max_tries,\n  launches,\n  max_launches,\n  not_before,\n  input,\n  output,\n  outcome,\n  exit_code,\n  termination_reason,\n  error_class,\n  error_detail,\n  owner_epoch,\n  k8s_job_name,\n  pod_name,\n  pod_uid,\n  node_name,\n  image_digest,\n  snapshot_start,\n  snapshot_end,\n  counters,\n  trace_context,\n  token_hash,\n  scheduled_at,\n  queued_at,\n  started_at,\n  heartbeat_at,\n  finished_at,\n  created_at,\n  updated_at\n",
       "params": [
         {
           "name": "owner_epoch",

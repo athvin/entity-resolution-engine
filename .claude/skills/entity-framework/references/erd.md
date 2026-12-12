@@ -287,6 +287,22 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    mail_deliveries {
+        varchar id PK
+        varchar job_id FK
+        varchar org_id FK
+        varchar recipient
+        varchar template
+        json params
+        varchar state "in {failed, pending, sent}"
+        bigint attempt
+        bigint max_attempts
+        timestamp next_attempt_at
+        varchar error
+        timestamp sent_at
+        timestamp created_at
+        timestamp updated_at
+    }
     matching_models {
         varchar id PK
         varchar org_id FK
@@ -874,6 +890,8 @@ erDiagram
     lead_conversion_applies }o--|| orgs : "org_id → id"
     lead_conversion_applies }o--|| datasets : "dataset_id → id"
     lead_conversion_applies }o--|| lead_conversions : "lead_conversion_id → id"
+    mail_deliveries }o--|| jobs : "job_id → id"
+    mail_deliveries }o--|| orgs : "org_id → id"
     matching_models }o--|| orgs : "org_id → id"
     matching_models }o--|| datasets : "dataset_id → id"
     merge_applies }o--|| orgs : "org_id → id"
@@ -987,6 +1005,7 @@ erDiagram
 | `jobs` | A unit of work on the dispatcher's queue: its kind, params, lifecycle state and retry bookkeeping. |
 | `lead_conversions` | A proposed conversion of a duplicate Lead into the existing Contact it resolved with (#520): the Lead, the target Contact, both records' revision tokens at the pinned snapshot, and the writeback policy revisions for both objects. Reviewed and approved by fingerprint like a merge preview; applied through the same journal discipline. Conversion is not reversible in Salesforce. |
 | `lead_conversion_applies` | The apply of one approved Lead conversion (#520): at most one per proposal, the convertLead call journaled IN FLIGHT before it is made, the outcome after. An in-flight call is reconciled by re-reading the Lead (IsConverted, ConvertedContactId); a Lead already converted into the same Contact outside DupeZero is recorded, not retried. Not reversible in Salesforce. |
+| `mail_deliveries` | A durable run-report email recorded in the job-settle transaction and sent later by the dispatcher. |
 | `matching_models` | An immutable version of a tenant's matching model: the settings document the engine scores against, its hash, provenance and activation state. |
 | `merge_applies` | The apply of one approved merge preview to Salesforce (#995). At most one per preview — the unique index is what makes APPROVED → APPLYING atomic — and it settles exactly once into applied, failed, skipped_stale or applied_externally. The preimage (members' live revision and the proposal's snapshot fields) is written before any mutation. |
 | `merge_apply_operations` | One provider mutation of an apply (#995) — the master field update, or one merge of up to two victims — written IN FLIGHT before the call and settled after it. An operation found in flight on resume is never replayed blind: the apply re-reads Salesforce to decide whether it landed. |
