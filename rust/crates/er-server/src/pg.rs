@@ -97,10 +97,10 @@ pub enum SchemaError {
 /// # Errors
 /// A DDL / transaction error, or a breaking difference the reconciler refuses.
 const LOCK_TIMEOUT: &str = "5s";
-const LOCK_ATTEMPTS: usize = 3;
-// Aged stores can rebuild many changed definitions in one serialized online
-// phase; other booters must survive that legitimate work without waiting forever.
-const INDEX_LOCK_ATTEMPTS: usize = 12;
+// Six booters recovering an aged store can queue behind legitimate DDL and
+// index work for more than fifteen seconds; twelve attempts bound that wait at
+// roughly one minute rather than failing a healthy concurrent deployment.
+const LOCK_ATTEMPTS: usize = 12;
 
 /// Ensure the control-plane schema with bounded lock waits and retries.
 ///
@@ -147,20 +147,9 @@ pub async fn ensure_schema_with_approved_index_removals(
     timeout: &str,
     approved_removals: &[(&str, &str)],
 ) -> Result<(), SchemaError> {
-    for attempt in 1..=INDEX_LOCK_ATTEMPTS {
+    for attempt in 1..=LOCK_ATTEMPTS {
         match ensure_schema_once(client, timeout, approved_removals).await {
             Ok(()) => return Ok(()),
-            Err(error)
-                if lock_timed_out(&error)
-                    && matches!(
-                        &error,
-                        SchemaError::IndexLockTimeout | SchemaError::IndexPostgres(_)
-                    )
-                    && attempt < INDEX_LOCK_ATTEMPTS =>
-            {
-                tracing::warn!(attempt, "online index change hit a retryable lock conflict");
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
             Err(error) if lock_timed_out(&error) && attempt < LOCK_ATTEMPTS => {
                 tracing::warn!(attempt, "schema migration hit a retryable lock conflict");
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
