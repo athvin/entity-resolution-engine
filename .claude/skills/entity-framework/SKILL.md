@@ -84,10 +84,12 @@ refuses everything else
 with `ERR_SCHEMA_BREAKING`, and writes one `applied` row per statement to that
 store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`
 row marks a new catalog version that found the store current). Where it runs:
-`ensure_schema` at boot and the web-api init container (`public.*`); the start
+`ensure_schema` at boot and the pre-upgrade control-plane hook (`public.*`); the start
 of every lake job, provisioning, and the deploy's `er-server migrate-tenants`
-sweep — one `lake_migrate` job per active **dataset**, falling back to one
-org-level job for an org with no datasets yet, with the outcome cached in
+sweep. A pre-upgrade `--plan` checks every lake read-only; the post-upgrade
+apply enqueues one low-priority, idempotent `lake_migrate` job per active
+**dataset**, falling back to one org-level job for an org with no datasets yet,
+deferring busy datasets, with the outcome cached in
 `public.tenant_schema_states`. A "tenant" in these names is an (org, dataset)
 lake position, not an org; see Tenancy below. Stage-materialised lake relations are skipped —
 each run rebuilds them whole. A column the store carries that the catalog does

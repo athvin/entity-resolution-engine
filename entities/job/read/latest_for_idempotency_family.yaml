@@ -1,0 +1,12 @@
+kind: statement
+operation: read
+description: "The newest job in a repeatable idempotency family, so an active generation can be reused and a terminal generation can be succeeded without replaying it."
+params:
+  - { name: org_id, type: varchar }
+  - { name: dataset_id, type: varchar, nullable: true }
+  - { name: kind, type: varchar }
+  - { name: idempotency_family, type: varchar }
+returns: entity
+
+scope: internal
+scope_reason: "Deploy migration lookup; the caller selects one known org and its nullable dataset scope, including org-level migration jobs."

@@ -342,10 +342,9 @@ tenantMigrate:
   # prints the per-tenant report; off only for a chart install with no tenants
   # to sweep.
   enabled: true
-  # How long `er-server migrate-tenants` waits for the dispatcher to run the
-  # sweep's jobs before reporting the stragglers as `timeout` (and failing the
-  # hook). A tenant mid-run holds its lake until that run finishes; its own job
-  # start reconciles the lake anyway.
+  # How long `er-server migrate-tenants` waits before reporting stragglers as
+  # `busy` and letting the release continue. Their jobs remain queued or running;
+  # every lake job reconciles first, and the daily sweep retries the position.
   timeoutSeconds: 1800
   drift:
     # The same sweep on a timer: catches a lake altered or restored behind the

@@ -8789,6 +8789,172 @@
       ]
     },
     {
+      "path": "entities/job/read/latest_for_idempotency_family.sql",
+      "entity": "job",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT\n  id,\n  org_id,\n  dataset_id,\n  kind,\n  params,\n  state,\n  priority,\n  idempotency_key,\n  run_id,\n  attempt,\n  max_attempts,\n  error_class,\n  error_detail,\n  not_before,\n  created_by,\n  schedule_id,\n  resource_class,\n  trace_context,\n  structural_fingerprint,\n  policy_hash,\n  image_digest,\n  clear_number,\n  owner_epoch,\n  created_at,\n  updated_at,\n  started_at,\n  finished_at\nFROM public.jobs\nWHERE org_id = $1\n  AND dataset_id IS NOT DISTINCT FROM $2\n  AND kind = $3\n  AND (idempotency_key = $4\n       OR starts_with(idempotency_key, $4 || ':after:'))\nORDER BY created_at DESC, id DESC\nLIMIT 1\n",
+      "params": [
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "dataset_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "idempotency_family",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "dataset_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "params",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "priority",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "idempotency_key",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "run_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "attempt",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "max_attempts",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "error_class",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "error_detail",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "not_before",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "created_by",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "schedule_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "resource_class",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "trace_context",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "structural_fingerprint",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "policy_hash",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "image_digest",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "clear_number",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "owner_epoch",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "started_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamp",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "path": "entities/job/read/latest_succeeded_run.sql",
       "entity": "job",
       "operation": "read",
