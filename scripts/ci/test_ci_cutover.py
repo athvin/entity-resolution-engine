@@ -18,7 +18,7 @@ class CutoverTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
-                        NEW_API='sha256:newapi', NEW_WEB='sha256:newweb',
+                        NEW_API='sha256:newapi', LIVE_API='sha256:oldapi', NEW_WEB='sha256:newweb',
                         NEW_WORKSPACE_ASSETS='sha256:newassets',
                         FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
@@ -136,6 +136,11 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('edge.overlap=true', overlap)
         self.assertIn('color.active=green', flip)
         self.assertIn('color.active=blue', rollback)
+        for call in (overlap, flip, rollback):
+            self.assertIn('images.migrator.digest=sha256:newapi', call)
+        self.assertIn('images.api.digest=sha256:oldapi', overlap)
+        self.assertIn('images.api.digest=sha256:newapi', flip)
+        self.assertIn('images.api.digest=sha256:oldapi', rollback)
 
     def test_missing_staged_manifest_prevents_any_selector_upgrade(self):
         self.capture.side_effect = ValueError('missing staged Deployment')

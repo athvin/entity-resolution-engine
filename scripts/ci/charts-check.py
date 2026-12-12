@@ -120,7 +120,7 @@ def check_frozen_deployments(problems: list[str]) -> None:
             problems.append("a frozen Deployment was accepted for the wrong colour")
 
 
-def check_tenant_migration_hooks(platform: list[dict], problems: list[str]) -> None:
+def check_pipeline_images(platform: list[dict], deploy: dict, problems: list[str]) -> None:
     jobs = {
         doc["metadata"]["name"]: doc
         for doc in platform
@@ -136,14 +136,42 @@ def check_tenant_migration_hooks(platform: list[dict], problems: list[str]) -> N
         command = plan["spec"]["template"]["spec"]["containers"][0].get("command")
         if command != ["er-server", "migrate-tenants", "--plan"]:
             problems.append(f"the tenant lake plan has the wrong command: {command}")
+    if "er-tenant-migrate" in jobs:
+        problems.append("the tenant apply must run after cutover, not as a Helm hook")
 
-    apply = jobs.get("er-tenant-migrate")
-    if apply is None:
-        problems.append("the post-upgrade tenant lake apply is missing")
-    else:
-        annotations = apply["metadata"].get("annotations", {})
-        if annotations.get("helm.sh/hook") != "post-install,post-upgrade":
-            problems.append("the tenant lake apply must remain a post-install/post-upgrade hook")
+    for name in ("er-schema-migrate", "er-web-db-migrate", "er-tenant-migrate-plan"):
+        image = jobs[name]["spec"]["template"]["spec"]["containers"][0]["image"]
+        if not image.endswith("@sha256:candidate"):
+            problems.append(f"{name} must use the migrator image, got {image}")
+
+    for doc in platform:
+        kind = doc.get("kind")
+        name = doc["metadata"]["name"]
+        if kind == "Deployment" and name == "er-dispatcher":
+            image = doc["spec"]["template"]["spec"]["containers"][0]["image"]
+            if not image.endswith("@sha256:active"):
+                problems.append(f"the dispatcher must use the active image, got {image}")
+        if kind == "CronJob" and name in ("er-tenant-drift", "er-cost-roll"):
+            image = doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
+            if not image.endswith("@sha256:active"):
+                problems.append(f"{name} must use the active image, got {image}")
+        if kind == "ConfigMap" and name == "er-task-template":
+            for template in doc["data"].values():
+                if "er-api@sha256:active" not in template:
+                    problems.append("the task template must use the active image")
+                    break
+
+    for name in ("deploy-dev", "deploy-prod"):
+        steps = deploy["jobs"][name]["steps"]
+        sweep = next((i for i, step in enumerate(steps) if step.get("name") == "Run tenant migrations with the active dispatcher"), None)
+        cutover = next(i for i, step in enumerate(steps) if step.get("name") == "Cut over")
+        retire = next(i for i, step in enumerate(steps) if step.get("name") == "Retire the old colour")
+        if sweep is None or not cutover < sweep < retire:
+            problems.append(f"{name} must run the tenant sweep after cutover and before retirement")
+        for step_name in ("Deploy the inactive colour", "Cut over"):
+            step = next(step for step in steps if step.get("name") == step_name)
+            if step.get("env", {}).get("LIVE_API") != "${{ steps.colour.outputs.live_api }}":
+                problems.append(f"{name}/{step_name} must receive the live API digest")
 
 
 def pod_templates(docs: list[dict]) -> list[tuple[str, dict]]:
@@ -198,6 +226,9 @@ def main() -> int:
             "--set", "color.blue.customerApi=true",
             "--set", "color.blue.browserApp=true",
             "--set", "efs.browserAssetsAccessPointId=fsap-browser",
+            "--set", "images.api.digest=sha256:active",
+            "--set", "images.migrator.digest=sha256:candidate",
+            "--set", "costRoll.enabled=true",
         ]
     )
     namespace_chart = render(
@@ -249,7 +280,7 @@ def main() -> int:
 
     problems: list[str] = []
 
-    check_tenant_migration_hooks(platform, problems)
+    check_pipeline_images(platform, deploy, problems)
 
     # (1) every Service selector resolves to a pod
     for svc in services:

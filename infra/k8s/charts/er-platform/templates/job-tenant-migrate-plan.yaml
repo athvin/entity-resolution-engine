@@ -27,7 +27,7 @@ spec:
         {{- include "er-platform.podSecurityContext" . | nindent 8 }}
       containers:
         - name: tenant-migrate-plan
-          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.api) }}
+          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.migrator) }}
           command: ["er-server", "migrate-tenants", "--plan"]
           securityContext:
             {{- include "er-platform.containerSecurityContext" . | nindent 12 }}

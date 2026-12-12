@@ -299,6 +299,7 @@ jobs:
         # failure in the phase it happened in.
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
           LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
@@ -346,6 +347,7 @@ jobs:
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
@@ -358,6 +360,11 @@ jobs:
         run: |
           bash scripts/ci/deploy-probe.sh mark cutover
           bash scripts/ci/deploy-cutover.sh
+
+      - name: Run tenant migrations with the active dispatcher
+        # Also covers first install. On upgrades this is after the selector and
+        # dispatcher have moved; on a failed cutover the step is skipped.
+        run: bash scripts/ci/deploy-tenant-sweep.sh
 
       - name: Retire the old colour
         # Phase 3, and the one step deliberately NOT --atomic-coupled to the
@@ -497,6 +504,7 @@ jobs:
       - name: Deploy the inactive colour
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
           LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
@@ -533,6 +541,7 @@ jobs:
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
@@ -546,6 +555,11 @@ jobs:
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
         run: bash scripts/ci/deploy-cutover.sh
+
+      - name: Run tenant migrations with the active dispatcher
+        # Also covers first install. On upgrades this is after the selector and
+        # dispatcher have moved; on a failed cutover the step is skipped.
+        run: bash scripts/ci/deploy-tenant-sweep.sh
 
       - name: Retire the old colour
         if: steps.colour.outputs.first != 'true'

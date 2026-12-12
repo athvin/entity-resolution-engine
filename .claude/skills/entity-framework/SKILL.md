@@ -86,7 +86,7 @@ store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`
 row marks a new catalog version that found the store current). Where it runs:
 `ensure_schema` at boot and the pre-upgrade control-plane hook (`public.*`); the start
 of every lake job, provisioning, and the deploy's `er-server migrate-tenants`
-sweep. A pre-upgrade `--plan` checks every lake read-only; the post-upgrade
+sweep. A pre-upgrade `--plan` checks every lake read-only; the post-cutover
 apply enqueues one low-priority, idempotent `lake_migrate` job per active
 **dataset**, falling back to one org-level job for an org with no datasets yet,
 deferring busy datasets, with the outcome cached in
