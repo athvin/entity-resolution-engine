@@ -44,10 +44,8 @@ pub struct TableHandle {
 /// `rapidfuzz` used to head that list and no longer does. From DuckDB 2.0 the
 /// community-repository build is a stub that throws at init, directing callers
 /// to a third-party repository (Query.Farm) instead; reaching it would mean
-/// registering a new extension repository. Nothing here depends on it, and
-/// PERFORMANCE.md measured it as the same speed as DuckDB's built-ins for the
-/// functions this engine would use, so it stays unsupported until something
-/// actually needs it.
+/// registering a new extension repository. Nothing here depends on it, so it
+/// stays unsupported until something actually needs it.
 ///
 /// Why each is here, given that `duckdb` is pinned with the plain `bundled`
 /// feature and therefore statically links only `core_functions`. The first four
@@ -721,8 +719,8 @@ impl Session {
     }
 
     // --- DuckLake maintenance (require an attached writable lake) -------------
-    // Thin wrappers over DuckLake's catalog-maintenance functions. See
-    // PERFORMANCE.md and the `dedupe maintenance` CLI subcommand.
+    // Thin wrappers over DuckLake's catalog-maintenance functions, exposed
+    // through the `dedupe maintenance` CLI subcommand.
 
     /// Set a DuckLake catalog option (persisted in the catalog), e.g.
     /// `("parquet_compression", "zstd")` or `("target_file_size", "512MB")`.

@@ -15,7 +15,7 @@
 # Silent: no actions (#1637). A wedged exporter loses our traces and nothing a
 # customer sees, so it does not email er-alerts. It stays an alarm rather than
 # a chart because #987 needs the history of WHEN a wedge happened, and
-# /health-sweep reports any alarm sitting in ALARM.
+# Health checks report any alarm sitting in ALARM.
 
 resource "aws_cloudwatch_metric_alarm" "span_export_silence" {
   for_each = toset(["api", "dispatcher"])

@@ -671,7 +671,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
                             return next;
                           });
                         }}
-                        // The brand token, not the user-agent accent: selection is the brand's job (frontend-design-system).
+                        // The brand token, not the user-agent accent: selection is the brand's job.
                         className="accent-brand size-4"
                       />
                     </td>

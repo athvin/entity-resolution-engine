@@ -1,4 +1,4 @@
-# Task 0.6 (plan-to-aws.md): CUR delivery before anything billable exists —
+# CUR delivery before anything billable exists —
 # billing data never backfills. CUR 2.0 via Data Exports: hourly, Parquet,
 # per-resource rows, and Split Cost Allocation Data (the per-pod rows that
 # make §16.1's per-tenant attribution possible). cur-query.sql is generated

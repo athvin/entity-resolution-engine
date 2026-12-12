@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Single-dimension reviewer for the /pr-review pipeline. Given one house-invariant dimension (instrumentation, declared SQL, tier routing or reuse), a base and head SHA, and the changed-file list, it reports candidate findings against that dimension only — and lists what it declined to judge. It does not score its own findings and it does not fix anything.
+description: Single-dimension code reviewer. Given one house-invariant dimension (instrumentation, declared SQL, tier routing or reuse), a base and head SHA, and the changed-file list, it reports candidate findings against that dimension only — and lists what it declined to judge. It does not score its own findings and it does not fix anything.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -21,7 +21,7 @@ passes all of them and is still wrong.
 ## What you are given
 
 A dimension, its checklist file, `BASE` and `HEAD`, the changed-file list, the
-PR's stated intent, and the paths of every `CLAUDE.md` on a parent path of a
+PR's stated intent, and the paths of every retained `SKILL.md` relevant to a
 changed file. **Read the checklist and the exclusion list first.** You do not
 get the coordinator's session history, and that is deliberate: you are judging
 the work product, not the author's reasoning about it.

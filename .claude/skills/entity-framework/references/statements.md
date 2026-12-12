@@ -109,9 +109,8 @@ Cross-entity read — `entities/assertion/create/from_review.yaml` declares
 | E016 | every control statement has a real scope; org/dataset parameters are non-null varchars used in equality predicates or corresponding INSERT columns (including INSERT..SELECT); lake statements reject control scopes | declare the smallest valid scope and bind it, or use `scope: internal` with a specific `scope_reason` |
 
 The design doc documents further codes that are **deliberately not implemented**
-and never fire. Which ones is a set difference the sql-analysis skill generates
-from `analyze.rs`, so read its diagnostics reference rather than a list here —
-and never claim an unimplemented rule in a review.
+and never fire. The analyser in `er-sql-check` is authoritative about which
+codes exist; never claim an unimplemented rule in a review.
 
 Partial-mode statements get no plan, so E003's type proof is replaced by the
 oracle: `er-sql-check/tests/oracle.rs` reads the generated statement manifest,

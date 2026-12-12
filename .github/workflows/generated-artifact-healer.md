@@ -164,8 +164,8 @@ particular these are *not* yours, and acting on them would be wrong:
    step. If it still fails, you have misdiagnosed — `noop` and say so.
 3. Inspect `git diff --name-only`. **Every changed path must be explainable by
    the command you ran.** If the diff touches a file that regen does not own,
-   stop: `noop` and comment instead. The rule in `CLAUDE.md` is that a generated
-   file is never hand-edited, so a hand-edit showing up here is a bug to report,
+   stop: `noop` and comment instead. Generated files are regenerated rather than
+   hand-edited, so a hand-edit showing up here is a bug to report,
    not something to overwrite — and overwriting it would silently discard
    someone's work.
 4. If `git diff --stat` is empty, there was nothing to heal: `noop`.

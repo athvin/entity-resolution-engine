@@ -1,6 +1,6 @@
-import type { HTMLAttributes, ReactNode } from 'react';
-import './Row.css';
-export interface RowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
+import type { HTMLAttributes, ReactNode } from "react";
+import "./Row.css";
+export interface RowProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
     /** The disc on the left: an `Avatar`, an icon tile, a thumbnail. */
     lead?: ReactNode;
     /** The first line: a name, a title. A `Text` or a `Bar`. */

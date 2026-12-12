@@ -125,7 +125,7 @@
       ],
       "settings": {
         // Point rust-analyzer at the workspace root, which is `rust/` and not
-        // the repo root (CLAUDE.md, Layout). Without this it finds no cargo
+        // the repo root. Without this it finds no cargo
         // project and the whole editor experience silently degrades to plain
         // text — the single most likely "the container is broken" report.
         "rust-analyzer.linkedProjects": ["rust/Cargo.toml"],

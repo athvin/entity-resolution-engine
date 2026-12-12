@@ -28,19 +28,6 @@ infra/**/*.tfstate
 infra/**/*.tfstate.*
 infra/**/*.tfvars
 
-# Repo-local agent tooling (`make symposium`). The cargo-agents binary is a
-# 15MB per-platform artifact — fetched, never committed — and everything under
-# .symposium except the config is machine-local cache/logs/state. The installed
-# skills and hooks under rust/.claude/, rust/.agents/, and rust/.codex/ are all
-# symposium-generated and regenerable. The nested hook files are inert; the
-# root Claude settings and the Codex hooks sync install the active hooks.
-.tools/
-.symposium/*
-!.symposium/config.toml
-rust/.claude/
-rust/.agents/
-rust/.codex/
-
 # Per-developer Claude Code settings. The shared .claude/settings.json IS
 # committed; this one holds locally-granted permissions and must not be.
 .claude/settings.local.json

@@ -181,9 +181,7 @@ fn loads_a_community_extension_and_exposes_its_functions() {
     // throws at init: "The rapidfuzz extension for DuckDB 2.0 and later is
     // distributed from the Query.Farm extension repository, not the DuckDB
     // community repository." Reaching it would mean registering a third-party
-    // extension repository, which is a supply-chain decision of its own and
-    // buys nothing measurable — PERFORMANCE.md records rapidfuzz as the *same
-    // speed* as DuckDB's built-ins for the functions this repo would use. Note
+    // extension repository, which is a supply-chain decision of its own. Note
     // that the binary is still served with HTTP 200, so availability says
     // nothing here; only loading it does.
     //

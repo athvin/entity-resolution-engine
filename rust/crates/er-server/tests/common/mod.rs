@@ -178,7 +178,7 @@ pub async fn fresh_db(slug: &str) -> Option<TestDb> {
 /// Repoint a libpq keyword/value DSN at another database.
 ///
 /// Only the keyword/value form is handled, which is the form every `pg_*.rs`
-/// doc comment, `CONTRIBUTING.md` and `.github/workflows/rust.yml` use. A URL
+/// doc comment and `.github/workflows/rust.yml` use. A URL
 /// DSN would need different surgery, so it fails loudly instead of silently
 /// connecting to the wrong database.
 ///

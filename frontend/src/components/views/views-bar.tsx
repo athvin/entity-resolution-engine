@@ -28,8 +28,7 @@ export interface ViewsBarProps {
  * Saved views for a browsable surface (O12a).
  *
  * The product's filter state lives in `useState` and cannot be linked or
- * bookmarked — a gap the frontend-data-ui skill names explicitly. This does not
- * close that gap (the URL still carries nothing); it makes the filter
+ * bookmarked. The URL still carries nothing, but this makes the filter
  * *re-reachable*, which is the part a steward actually needs: "the filter I use
  * every Monday" survives a reload and is there for a colleague.
  *

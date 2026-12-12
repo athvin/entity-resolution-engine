@@ -3,10 +3,9 @@
 # 1. A TICKET. The board is the plan of record, and the `Pull request merged`
 #    automation acts on the *linked issue* — a pull request that closes nothing
 #    moves no card, so work lands and the board silently does not reflect it.
-# 2. A POST-MERGE LEDGER. `/land-pr` already knows the merge is not the finish
-#    line; what it lacked was somewhere durable to record which follow-ups
-#    happened. A merged pull request's body stays writable, so the body is that
-#    place.
+# 2. A POST-MERGE LEDGER. The merge is not the finish line; the durable record
+#    of which follow-ups happened lives in the merged pull request's writable
+#    body.
 #
 # WHY THE TICKET CHECK DOES NOT REGEX THE BODY. `closingIssuesReferences` is
 # GitHub's own parse of the closing keywords — the same one that actually closes
@@ -54,8 +53,8 @@ pr_contract_exemption() {
 		return 0
 		;;
 	esac
-	# A revert is the availability path: `/land-pr` reverts when `main` is red
-	# and one diagnosis pass has not produced a fix. Making it wait for a ticket
+	# A revert is the availability path when `main` is red and one diagnosis
+	# pass has not produced a fix. Making it wait for a ticket
 	# would put bookkeeping in front of a red `main`.
 	case "${PR_TITLE:-}" in
 	Revert*|revert*)

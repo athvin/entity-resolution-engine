@@ -10,8 +10,8 @@
 //!
 //! **Transport is the SES API, not SES's SMTP interface.** The SMTP interface
 //! cannot accept credentials derived from temporary ones, which is the whole
-//! reason `infrastructure.md` §9.3 budgeted a second long-lived IAM access key
-//! and then scheduled its retirement. Signing the API call with the pod's EKS
+//! reason a second long-lived IAM access key was ever considered. Signing the
+//! API call with the pod's EKS
 //! Pod Identity credentials takes that exit before the credential existed.
 //!
 //! Bodies are plain text assembled by `format!`. No template engine: there are

@@ -1,6 +1,6 @@
 ---
 name: rust-conventions
-description: The Rust conventions for this workspace — that `make check` (not the bare cargo trio) is the finish line, the rule that an error's Display must never interpolate its own `source` and how to flatten a chain, the clippy allow policy, the MSRV and edition-2024 consequences, and the TLS/AWS feature pins that must not be relaxed. Use before authoring or reviewing any Rust in this repo, when deciding what to run before calling backend work done, when adding a dependency or a feature, when writing an error type, or when a clippy or doc warning fails the build. Supersedes any generic Rust skill's finish-line checklist. For schema or SQL changes see entity-framework; for the control plane see er-server-control-plane; for why that CI job failed, the workflow topology, and the advisory, licence and ban gates a dependency bump must clear, see ci-and-supply-chain; for the AWS SDK surface see aws-account-operations; for the pre-merge diff review see pr-review.
+description: The Rust conventions for this workspace — that `make check` (not the bare cargo trio) is the finish line, the rule that an error's Display must never interpolate its own `source` and how to flatten a chain, the clippy allow policy, the MSRV and edition-2024 consequences, and the TLS/AWS feature pins that must not be relaxed. Use before authoring or reviewing any Rust in this repo, when deciding what to run before calling backend work done, when adding a dependency or a feature, when writing an error type, or when a clippy or doc warning fails the build. Supersedes any generic Rust skill's finish-line checklist. For schema or SQL changes see entity-framework; for CI and dependency gates see ci-and-supply-chain.
 ---
 
 # Rust in this workspace
@@ -28,14 +28,11 @@ runs the E0xx statement passes; and they skip `skills-check`, which is the same
 class of gate over `.claude/skills/**`. A change can pass clippy and every test
 and still break either one.
 
-> **Precedence.** Some installed third-party skills — notably
-> `rust-best-practice`, which symposium syncs into `rust/.claude/skills/` —
-> prescribe a generic finish line of `cargo fmt` + `cargo clippy --all
-> --workspace` + `cargo test --all --workspace`, and that skill asks to be
-> activated before any Rust work. In this repo that checklist is **incomplete**.
-> This skill supersedes it on the finish line. Its other guidance (and the
-> error-handling skills it ships alongside) is fine and does not conflict —
-> `library-errors` in particular agrees with the Display rule below.
+> **Precedence.** Some installed third-party Rust skills prescribe a generic
+> finish line of `cargo fmt` + `cargo clippy --all --workspace` + `cargo test
+> --all --workspace`. In this repo that checklist is **incomplete**. This skill
+> supersedes it on the finish line; other non-conflicting guidance still
+> applies.
 
 Its `doc` step is `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 --document-private-items`, so a doc comment linking to a **private** item is a

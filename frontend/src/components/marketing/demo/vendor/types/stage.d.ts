@@ -1,12 +1,12 @@
-import { type ReactNode } from 'react';
-import './stage.css';
-import { type Script } from './act';
-import { type CursorKind, type CursorStyle } from './cursor';
-import { type KeysAt } from './keys';
-import { type Fidelity, type Layout, type Palette, type Theme } from './looks';
-import { type Rect, type Target } from './measure';
+import { type ReactNode } from "react";
+import "./stage.css";
+import { type Script } from "./act";
+import { type CursorKind, type CursorStyle } from "./cursor";
+import { type KeysAt } from "./keys";
+import { type Fidelity, type Layout, type Palette, type Theme } from "./looks";
+import { type Rect, type Target } from "./measure";
 /** loop: repeats while on screen. once: plays when first seen, then holds the end. hover: plays while the pointer is over it, settles back when it leaves; on a screen with no hover (a phone) it plays once. */
-export type Play = 'loop' | 'once' | 'hover';
+export type Play = "loop" | "once" | "hover";
 /** Design tokens for a look: `--ss-accent`, `--ss-radius-md`, `--ss-font` and the rest. */
 export type LookTokens = {
     [token: `--ss-${string}`]: string;
@@ -70,7 +70,7 @@ export interface StageProps<S> {
     /** The grays' temperature. `warm` (the default) is a warm canvas and well;
      * `cool` swaps them for cool ones, for a macOS scene or a blue ground, so
      * every gray shares one temperature. Light theme only. */
-    greys?: 'warm' | 'cool';
+    greys?: "warm" | "cool";
     /** A look as values: any `--ss-*` tokens (color, type, shape, density),
      * set on the stage over its theme's. See `references/looks.md`. */
     tokens?: LookTokens;
@@ -82,7 +82,7 @@ export interface StageProps<S> {
      * color orbs behind the UI, so glass has color to take and white cards
      * lift off it. Pass two or three colors to choose them (lavender and
      * orange by default). Leave it out for the plain ground. */
-    ground?: 'orbs' | [string, string] | [string, string, string];
+    ground?: "orbs" | [string, string] | [string, string, string];
     /** Plays the script faster (above 1) or slower (below 1). Waits and tweens divide by it. */
     speed?: number;
     className?: string;

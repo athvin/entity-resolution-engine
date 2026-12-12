@@ -5,7 +5,7 @@ import { SourceGlyph, type SourceName } from "./source-logo";
  * read in grayscale: a record is a dashed diamond while raw, a circle once
  * cleaned, a pair once matched, and one filled golden mark once resolved,
  * ringed with a tick for each source it came from. These are data marks, not
- * logos; the source buttons keep the only brand colour (landing-page skill).
+ * logos; the source buttons keep the only brand colour.
  */
 export const RECORD_STATES = {
   dirty: { label: "Raw", detail: "Original values, before normalization" },

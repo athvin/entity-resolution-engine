@@ -9,7 +9,7 @@
 # that is not a cost a script should be allowed to pay on its own.
 #
 # Why this exists rather than the four commands it replaces. The procedure in
-# CLAUDE.md used to say: find live sessions with
+# The earlier process-based heuristic was: find live sessions with
 # `lsof -a -p <claude pid> -d cwd`, resolve the worktree's HEAD to a pull
 # request, and remove the ones whose PR is closed. Each of those steps is
 # right, and the first is nowhere near sufficient. Measured on this clone with

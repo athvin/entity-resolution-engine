@@ -50,7 +50,7 @@ export function standingSentence(usage: RecordUsage, standing: AllowanceStanding
  * allowance, not refused yet" is visible rather than explained. The free
  * plan has no buffer (#1619): its track ends at the allowance, and the card
  * names the plan and how to upgrade. State colour rides on a glyph and a
- * sentence, never alone (frontend-design-system §3.3).
+ * sentence, never alone.
  */
 export function RecordUsageCard({ org }: { org: string }) {
   const usage = useRecordUsage(org);

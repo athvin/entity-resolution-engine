@@ -3,8 +3,7 @@
 //! Every AI call the product makes without a person watching — a grey-zone
 //! decision after a scheduled run, an API caller asking for a recommendation
 //! with a tenant key — runs here, in er-server's process, rather than in the
-//! web app. The decision and its reasons are recorded in the
-//! `er-server-control-plane` skill's `ai-execution.md` (#1611).
+//! web app (#1611).
 //!
 //! The layers:
 //!

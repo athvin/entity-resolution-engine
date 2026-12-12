@@ -3,8 +3,7 @@
 #
 # Two alarms, deliberately. The rule is to alarm only on what a customer would
 # notice and someone has to act on; everything else belongs on a dashboard.
-# #1637 applied the same rule to every other alarm in the account; the
-# aws-account-operations skill lists what pages now. A
+# #1637 applied the same rule to every other alarm in the account. A
 # load-balancer 5xx alarm and separate bounce and complaint alarms were drafted
 # and dropped: the 5xx case overlaps the first alarm almost entirely, and one
 # reputation alarm is enough to say "look at SES".

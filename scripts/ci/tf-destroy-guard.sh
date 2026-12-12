@@ -2,7 +2,7 @@
 # Refuse an unattended `terraform apply` that would destroy anything, unless the
 # merge commit says so out loud.
 #
-# WHY THIS EXISTS. Applies are unattended (infrastructure.md §14.2): a merge to
+# WHY THIS EXISTS. Applies are unattended: a merge to
 # `main` is the trigger and the only trigger, and §14.2's prod-scoped apply role
 # — the second, separately auditable hop — is not built. Prod is provisioned
 # now: an Aurora cluster with two instances, EFS, EKS. So the gap between "a

@@ -1,7 +1,7 @@
 # Out-of-band drift detection — the cost of `infra.yml`'s `-refresh=false`,
 # paid back on a schedule.
 #
-# WHY THIS EXISTS. infrastructure.md §14.2 gives up one thing deliberately: the
+# WHY THIS EXISTS. Automated deployment gives up one thing deliberately: the
 # plan tier runs `-refresh=false`, because `er-ci-tf-plan` is assumable from any
 # PR branch and a refreshing plan reads secret values. What that loses is drift —
 # a console edit, a manual fix during an incident, an AWS-side default that

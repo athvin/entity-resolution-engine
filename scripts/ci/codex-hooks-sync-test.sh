@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test for the Codex guard, Symposium startup, and their installer.
+# Self-test for the Codex command guard and its installer.
 #
 # Three things are asserted, and the order reflects which failure is worst:
 #
@@ -28,9 +28,8 @@ guard="$root/scripts/hooks/agent-pretooluse-guard.sh"
 aws_guard="$root/scripts/hooks/aws-write-guard.sh"
 settings="$root/.claude/settings.json"
 sync="$root/scripts/codex-hooks-sync.sh"
-symposium_start="$root/scripts/hooks/symposium-session-start.sh"
 
-for f in "$guard" "$aws_guard" "$settings" "$sync" "$symposium_start"; do
+for f in "$guard" "$aws_guard" "$settings" "$sync"; do
 	[ -f "$f" ] || {
 		printf 'codex-hooks-sync-test: %s is missing (renamed?)\n' "$f" >&2
 		exit 2
@@ -144,7 +143,7 @@ fi
 # And the installer refuses to install against an empty one, rather than
 # installing a guard that protects less than it says.
 mkdir -p "$work/fakerepo/scripts/hooks" "$work/fakerepo/.claude"
-cp "$guard" "$aws_guard" "$symposium_start" "$work/fakerepo/scripts/hooks/"
+cp "$guard" "$aws_guard" "$work/fakerepo/scripts/hooks/"
 printf '{"permissions":{"deny":[]}}\n' >"$work/fakerepo/.claude/settings.json"
 if out=$(bash "$sync" --dry-run --root "$work/fakerepo" --codex-home "$work/home" 2>&1); then
 	no "the installer accepted an empty deny list" "$out"
@@ -184,57 +183,17 @@ hard="aws s3 ""rb s3://some-bucket"
 	ok "a hard deny is identical in both modes" ||
 	no "a hard deny differs between modes"
 
-# --- Symposium startup derives from Claude's hook, not a second command ----
-mkdir -p "$work/fakerepo/.tools/bin" "$work/fakerepo/rust" "$work/fakerepo/.symposium"
-cp "$settings" "$work/fakerepo/.claude/settings.json"
-cat >"$work/fakerepo/.tools/bin/cargo-agents" <<'EOF'
-#!/usr/bin/env bash
-payload=$(cat)
-jq -nc --arg home "$SYMPOSIUM_HOME" --arg args "$*" --arg pwd "$PWD" --argjson payload "$payload" \
-	'{home:$home,args:$args,pwd:$pwd,payload:$payload}'
-EOF
-chmod +x "$work/fakerepo/.tools/bin/cargo-agents"
-bash "$sync" --root "$work/fakerepo" --codex-home "$work/fakehome" >/dev/null 2>&1
-startup=$(jq -r '.hooks.SessionStart[]?.hooks[]? | select(.description=="er-codex-symposium-session-start") | .command' "$work/fakehome/hooks.json")
-payload=$(jq -nc --arg cwd "$work/fakerepo" '{hook_event_name:"SessionStart",session_id:"root-session",cwd:$cwd,source:"startup"}')
-got=$(printf '%s\n' "$payload" | bash -c "$startup")
-if printf '%s\n' "$got" | jq -e --arg root "$work/fakerepo" \
-	'.home == ($root + "/.symposium") and .args == "hook codex session-start" and .pwd == ($root + "/rust") and .payload.cwd == ($root + "/rust") and .payload.session_id == "root-session" and .payload.source == "startup"' >/dev/null; then
-	ok "Codex startup rewrites a repo-root payload to the Rust workspace"
-else
-	no "Codex startup did not use the Rust workspace" "got '$got'"
-fi
-
-claude_startup=$(jq -r '[.hooks.SessionStart[]?.hooks[]?.command // empty | select(contains("scripts/hooks/symposium-session-start.sh"))] | .[0]' "$work/fakerepo/.claude/settings.json")
-got=$(printf '%s\n' "$payload" | CLAUDE_PROJECT_DIR="$work/fakerepo" bash -c "$claude_startup")
-if printf '%s\n' "$got" | jq -e --arg root "$work/fakerepo" \
-	'.home == ($root + "/.symposium") and .args == "hook claude session-start" and .pwd == ($root + "/rust") and .payload.cwd == ($root + "/rust") and .payload.session_id == "root-session" and .payload.source == "startup"' >/dev/null; then
-	ok "Claude startup rewrites a repo-root payload to the Rust workspace"
-else
-	no "Claude startup did not use the Rust workspace" "got '$got'"
-fi
-
-jq 'del(.hooks.SessionStart)' "$settings" >"$work/fakerepo/.claude/settings.json"
-if out=$(bash "$sync" --dry-run --root "$work/fakerepo" --codex-home "$work/fakehome" 2>&1); then
-	no "the installer accepted a missing Claude Symposium startup" "$out"
-else
-	case "$out" in
-	*"expected one Symposium SessionStart"*) ok "a missing startup hook fails instead of silently dropping Codex parity" ;;
-	*) no "missing startup hook failed for the wrong reason" "$out" ;;
-	esac
-fi
-
 # --- the installer is idempotent and leaves other hooks alone --------------
 home="$work/home2"
 mkdir -p "$home"
-printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true","description":"not-ours"}]}]}}\n' >"$home/hooks.json"
+printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true","description":"not-ours"},{"type":"command","command":"legacy","description":"er-codex-symposium-session-start"}]}]}}\n' >"$home/hooks.json"
 bash "$sync" --root "$root" --codex-home "$home" >/dev/null 2>&1
 bash "$sync" --root "$root" --codex-home "$home" >/dev/null 2>&1
 pre=$(jq -r '[.hooks.PreToolUse[]?.hooks[]? | select(.description=="er-codex-pretooluse-guard")] | length' "$home/hooks.json")
 startup_count=$(jq -r '[.hooks.SessionStart[]?.hooks[]? | select(.description=="er-codex-symposium-session-start")] | length' "$home/hooks.json")
 other=$(jq -r '[.hooks.SessionStart[]?.hooks[]? | select(.description=="not-ours")] | length' "$home/hooks.json")
-{ [ "$pre" = 1 ] && [ "$startup_count" = 1 ] && [ "$other" = 1 ]; } &&
-	ok "installing twice leaves one of each derived hook and preserves another hook" ||
+{ [ "$pre" = 1 ] && [ "$startup_count" = 0 ] && [ "$other" = 1 ]; } &&
+	ok "installing twice leaves one guard, removes legacy Symposium startup, and preserves another hook" ||
 	no "the installer is not idempotent or clobbered another hook" "guard=$pre startup=$startup_count other=$other"
 
 bash "$sync" --remove --root "$root" --codex-home "$home" >/dev/null 2>&1
@@ -242,7 +201,7 @@ pre=$(jq -r '[.hooks.PreToolUse[]?.hooks[]? | select(.description=="er-codex-pre
 startup_count=$(jq -r '[.hooks.SessionStart[]?.hooks[]? | select(.description=="er-codex-symposium-session-start")] | length' "$home/hooks.json")
 other=$(jq -r '[.hooks.SessionStart[]?.hooks[]? | select(.description=="not-ours")] | length' "$home/hooks.json")
 { [ "$pre" = 0 ] && [ "$startup_count" = 0 ] && [ "$other" = 1 ]; } &&
-	ok "--remove takes both derived hooks out and leaves the rest" ||
+	ok "--remove takes the guard out and leaves unrelated startup hooks" ||
 	no "--remove removed the wrong thing" "guard=$pre startup=$startup_count other=$other"
 
 echo "---"

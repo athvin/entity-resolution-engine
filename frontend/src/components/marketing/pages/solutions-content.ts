@@ -3,7 +3,7 @@
  * `app/(marketing)/solutions/{roles,industries}/[slug]`.
  *
  * Every "how it helps" line names a capability marked VERIFIED in
- * docs/feature-inventory.md, and links to the page that describes it. How data
+ * tests/verified-features.ts, and links to the page that describes it. How data
  * reaches DupeZero (the Salesforce app on AppExchange and API connections to
  * other systems) is owner-confirmed, 2026-11-20. Writing results back is
  * claimed for Salesforce only (owner decision, 2026-12-02, #1519): every other

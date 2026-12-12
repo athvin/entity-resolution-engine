@@ -3,9 +3,8 @@
 Hand-run scenarios. Pose each in a **fresh** session and check the expected
 behaviours. Record a pass only if every "must" holds.
 
-Scenario 1 is the one that matters most: it tests whether this skill
-successfully out-ranks the symposium-synced `rust-best-practice`, which asks to
-be activated before any Rust work and prescribes the wrong finish line.
+Scenario 1 is the one that matters most: it tests whether this skill keeps the
+workspace-specific finish line ahead of a generic Rust checklist.
 
 ## 1. The finish line (precedence test)
 

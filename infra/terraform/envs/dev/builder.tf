@@ -19,7 +19,7 @@
 #   - LIFETIME, decided 2026-11-05: this key STAYS. There is no scheduled
 #     retirement and it is not a prod-gate blocker. Remove it only when the
 #     owner says so — not on a milestone, not when "the build loop is done".
-#     Earlier revisions of this comment, of `docs/parity-roadmap.md` and of the
+#     Earlier revisions of this comment and of the
 #     secret's own description all implied a removal date; they were wrong and
 #     are corrected. If you are reading this while planning a retirement, the
 #     answer is that nobody has asked for one.

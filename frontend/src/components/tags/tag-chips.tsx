@@ -27,7 +27,7 @@ import { useDatasetSlug } from "@/lib/use-dataset-slug";
  * Reusable across both subjects because a chip is a chip: the only difference is
  * the `subject` pair, which is also the whole of the server's addressing.
  *
- * **Grayscale, like everything else** (`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3). A tag
+ * **Grayscale, like everything else** (`globals.css` and `eslint.config.mjs`). A tag
  * system is the single most tempting place to reach for colour, and the design
  * rule forbids a palette — so an applied tag is a FILLED chip and an offered one
  * is OUTLINED, the same opposites-not-better-worse channel the always/never

@@ -59,7 +59,7 @@ function ConvergenceRow({ trace, index }: { trace: ConvergenceTrace; index: numb
  *
  * Before this card a finished training job said "Done" and nothing else, and
  * every one of these facts was on the ledger row. The bars are hand-rolled
- * DOM (frontend-data-ui): one row per field, width from a custom property,
+ * DOM: one row per field, width from a custom property,
  * the number beside it.
  */
 export function TrainingCard({

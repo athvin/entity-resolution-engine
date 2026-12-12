@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { OWNER_CONFIRMED_FEATURES, VERIFIED_FEATURES } from "../verified-features";
 import {
   ALL_BINDINGS,
   CONNECTIONS,
@@ -23,9 +24,9 @@ import {
  */
 
 describe("the connections board", () => {
-  it("offers only connections the feature inventory marks VERIFIED", () => {
-    // The inventory row each side of each connection stands on. S3 (before
-    // #1606/#1607) or SFTP added to CONNECTIONS without a row here fails.
+  it("offers only verified or owner-confirmed connections", () => {
+    // The feature each side of each connection stands on. S3 (before
+    // #1606/#1607) or SFTP added to CONNECTIONS without a feature here fails.
     const ROWS: Record<string, string> = {
       "salesforce:in": "Scheduled pulls",
       "salesforce:out": "Merge duplicates inside Salesforce",
@@ -35,27 +36,17 @@ describe("the connections board", () => {
       "csv:out": "Export",
       "webhook:out": "Webhooks",
     };
-    // Writeback is claimed for Salesforce only, by the owner's decision of
-    // 2026-12-02 recorded in the inventory, not by a VERIFIED row.
-    const OWNER_CONFIRMED = new Set(["salesforce:out"]);
-    const inventory = readFileSync(
-      path.resolve(__dirname, "../../../docs/feature-inventory.md"),
-      "utf8",
-    );
-    const status = (feature: string) =>
-      inventory
-        .split("\n")
-        .find((line) => line.split("|")[1]?.trim() === feature)
-        ?.split("|")[3]
-        ?.trim();
     for (const spec of CONNECTIONS) {
       for (const side of ["in", "out"] as const) {
         if (spec.sides[side] === undefined) continue;
         const key = `${spec.key}:${side}`;
-        const row = ROWS[key];
-        expect(row, `${key} names its inventory row`).toBeDefined();
-        if (OWNER_CONFIRMED.has(key)) continue;
-        expect(status(row ?? ""), `${key}: "${row ?? ""}"`).toBe("VERIFIED");
+        const feature = ROWS[key];
+        expect(feature, `${key} names its feature`).toBeDefined();
+        if (OWNER_CONFIRMED_FEATURES.has(feature ?? "")) {
+          expect(key).toBe("salesforce:out");
+          continue;
+        }
+        expect(VERIFIED_FEATURES.has(feature ?? ""), `${key}: "${feature ?? ""}"`).toBe(true);
       }
     }
   });

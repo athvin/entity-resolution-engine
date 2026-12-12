@@ -50,7 +50,7 @@ jobs:
           retention-days: 7
       - name: Preview setup
         if: vars.MARKETING_PREVIEW_ENABLED != 'true'
-        run: echo 'Static preview passed; download the marketing-preview artifact. Hosting setup is documented in frontend/preview/README.md.' >> "$GITHUB_STEP_SUMMARY"
+        run: echo 'Static preview passed; download the marketing-preview artifact. Set MARKETING_PREVIEW_ENABLED to publish it.' >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: publish marketing preview

@@ -670,7 +670,7 @@ impl<'a> PgUri<'a> {
 /// tenant's catalog.
 ///
 /// The query rides along — `sslmode=verify-full&sslrootcert=…`, the production
-/// posture (infrastructure.md §8) — so the catalog connection is held to the
+/// posture — so the catalog connection is held to the
 /// maintenance connection's TLS. The password is not here: an env is
 /// credential-free (pg.rs `credential_key_shape`), and the tenant's password
 /// lives in `tenant_catalog_roles`, merged in memory by
@@ -1131,8 +1131,8 @@ mod tests {
         );
     }
 
-    /// Prod Aurora requires `verify-full` against the RDS bundle
-    /// (infrastructure.md §8): the catalog connection carries the maintenance
+    /// Prod Aurora requires `verify-full` against the RDS bundle: the catalog
+    /// connection carries the maintenance
     /// DSN's TLS parameters, while its credentials are the tenant's own.
     #[test]
     fn a_catalog_dsn_carries_the_maintenance_dsns_tls_parameters() {

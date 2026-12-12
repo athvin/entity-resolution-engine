@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The AWS half of a developer environment (tasks 2.1/2.2; infrastructure.md §12):
+# The AWS half of a developer environment:
 # the per-namespace EFS access point and the three Secrets Manager entries —
 # er/{env}/{dev}/{postgres,erserver,erweb} — that the charts' ExternalSecrets
 # project. Invoked by `make dev-up` / `make dev-down`, not usually by hand.
@@ -151,7 +151,7 @@ dsn = f"postgresql://{role}:{role_pw}@{host}:5432/{db}?sslmode=require"
 
 # The cloud tenant env. No object-store keys: 4.1 retired the §9.2 static
 # pair, and there is nothing to replace them with here — the engine has no
-# ER_S3_* reader at all (see the ducklake-lakehouse skill), so a lake is a
+# ER_S3_* reader at all, so a lake is a
 # filesystem path and in-cluster that is EFS at /srv/er. When the engine
 # learns to open an s3:// lake it will do so through the pod's own identity,
 # which is a credential that never rides in a job row by construction.

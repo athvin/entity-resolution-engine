@@ -12,8 +12,8 @@
 # but SNS requires the ADDRESS to confirm, and Terraform cannot do that. An
 # unconfirmed subscription is also indistinguishable from a working one in the
 # console: both appear in the topic's subscription list. `alerts.tf` says so,
-# and the aws-account-operations skill says so, and it still went unnoticed for
-# a week, which is why this is now a job rather than a sentence.
+# and it still went unnoticed for a week, which is why this is now a job rather
+# than a sentence.
 #
 # WHY NOT LEAVE IT TO `drift`. The drift gate does catch it, but only on the
 # wrong side of a three-day delay and for the wrong reason: AWS DELETES a

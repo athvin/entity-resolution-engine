@@ -180,10 +180,11 @@ jobs:
             Working branch: ${{ steps.ids.outputs.wip }} (based on ${{ steps.ids.outputs.base }})
 
             How to work here:
-            - Read CLAUDE.md first and load the skill its table names for what you are
-              doing. Those rules override general habits; in particular, schema and SQL
-              changes go through entities/, generated files are regenerated and never
-              hand-edited, and `cargo` runs from rust/, not the repository root.
+            - Load the relevant retained skill: entity-framework for schema or SQL,
+              rust-conventions for other Rust work, frontend-testing for browser or
+              test work, and ci-and-supply-chain for workflows or dependencies.
+              Schema and SQL changes go through entities/, generated files are
+              regenerated, and `cargo` runs from rust/, not the repository root.
             - Commit and `git push` after every meaningful step. This machine can be
               reclaimed without warning; anything not pushed is lost.
             - Verify before finishing, using the cheap half of the gate described in

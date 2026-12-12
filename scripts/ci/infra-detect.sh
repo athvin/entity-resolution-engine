@@ -67,7 +67,7 @@ fi
 # pattern's sight: they were inline in `.github/workflows/infra.yml`,
 # which the last alternative matches, so the tier re-ran on any edit
 # to them. As files they match nothing above. That is the
-# `paths:`-filter trap in CLAUDE.md — a change to a gate no longer
+# `paths:`-filter trap for required checks — a change to a gate no longer
 # triggering the gate it defines — arriving through a refactor rather
 # than through a filter.
 #

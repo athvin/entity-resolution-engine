@@ -28,7 +28,7 @@ const TOP = CONFIG.tiers.at(-1)?.maxRecords ?? 0;
  *
  * The sources are counted but never priced: connecting another source moves
  * the record count, and only the record count moves the price
- * (src/lib/pricing/README.md).
+ * (src/lib/pricing/config.ts).
  *
  * Its normal styles are the settled picture. When it is first seen, the
  * marker travels the tier ruler to the total and the estimate rises in, once

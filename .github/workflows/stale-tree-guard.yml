@@ -14,7 +14,7 @@
 # `stale tree guard` blocks the merge. A deliberate revert is exempt by a title
 # starting "Revert", or by the `revert-ok` label.
 #
-# NO `paths:` FILTER, for the reason CLAUDE.md gives: any file can be the one
+# NO `paths:` FILTER: any file can be the one
 # that goes back, and a required check (which this is meant to become) must
 # report on every pull request.
 on:

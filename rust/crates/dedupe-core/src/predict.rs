@@ -408,8 +408,7 @@ pub fn run_predict_with_tf(
 /// straight to `run_predict`). Chunking bounds the peak working set: the blocked
 /// pairs and scoring intermediates for one pass are ~`1/num_chunks` of the whole,
 /// so a candidate set too large to score in a single shot still completes. The
-/// concat and TF tables are built once and shared across passes. See
-/// PERFORMANCE.md.
+/// concat and TF tables are built once and shared across passes.
 pub fn run_predict_chunked(
     session: &Session,
     settings: &Settings,

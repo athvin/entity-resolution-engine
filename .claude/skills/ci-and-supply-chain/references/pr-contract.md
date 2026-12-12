@@ -47,7 +47,7 @@ everything, which is indistinguishable from a clean tree.
 | Exempt | Why |
 |---|---|
 | Dependabot | a bump has no ticket |
-| a title starting `Revert` | `/land-pr` reverts to get `main` green; bookkeeping must not stand in front of that |
+| a title starting `Revert` | reverts restore `main` to green; bookkeeping must not stand in front of that |
 | the `no-ticket` label | the human override, matched on the whole name (`no-ticket-yet` is a different label) |
 
 The first is load-bearing rather than a convenience, and the unit test for it is
@@ -81,8 +81,8 @@ Two mechanics cost care:
 - **`mergeStateStatus` cannot tell you what blocks a pull request.** Both open
   ones read `BLOCKED` immediately after the change and neither was blocked by
   the new context; each was waiting on its own Rust jobs. What answers it is
-  diffing the satisfied set against the required set —
-  [`polling.md`](../../land-pr/references/polling.md) carries that recipe.
+  diffing the satisfied set against the required set. Group check-runs by name
+  and compare the latest run for each name with the required contexts.
 
 ## One SHA, several check-runs of one name
 
@@ -96,5 +96,5 @@ them* — including a `FAILURE` that a later run had already healed.
 - Branch protection reads the **latest**, so merging is unaffected.
 - `gh pr checks`, and anything summing the rollup, will show a red that no
   longer exists.
-- `polling.md`'s recipe is already immune: `group_by(.name) |
-  map(max_by(.started_at))`. That line is load-bearing rather than tidy.
+- Polling is immune when it uses `group_by(.name) | map(max_by(.started_at))`.
+  That grouping is load-bearing rather than tidy.

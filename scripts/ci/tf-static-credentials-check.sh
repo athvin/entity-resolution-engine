@@ -127,8 +127,7 @@ for root in $SHELL_DIRS; do
 		violation "a static object-store credential is assigned under $root/:
 $(printf '%s\n' "$hits" | sed 's/^/      /')
     The engine has no ER_S3_* reader, so this cannot make an s3:// lake open.
-    Opening one is the object-store-config feature the ducklake-lakehouse
-    skill's attach-and-tenancy.md tracks, not a credential to re-add."
+    Opening one is an object-store-config feature, not a credential to re-add."
 	fi
 done
 

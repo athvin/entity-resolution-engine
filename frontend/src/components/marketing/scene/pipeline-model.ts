@@ -4,7 +4,7 @@
  * golden records go out to.
  *
  * Two rules hold every value here to the product:
- *   - each source and destination is one docs/feature-inventory.md marks
+ *   - each source and destination is one tests/verified-features.ts marks
  *     VERIFIED (or the owner confirmed), and nothing that is not built yet is
  *     offered — S3 in waits on #1606; S3 out and a trigger you choose per
  *     destination wait on #1607. Each becomes one more entry below once the

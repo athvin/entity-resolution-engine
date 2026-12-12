@@ -51,7 +51,7 @@ import { TRACEPARENT_HEADER } from "@/lib/telemetry/traceparent";
  * change rendering behaviour for pages that merely fetch. Verified against
  * `node_modules/next/dist/docs/01-app/03-api-reference/04-functions/headers.md`
  * rather than assumed — this Next major differs from training data and
- * `AGENTS.md` says to read the shipped docs.
+ * The installed Next.js documentation describes the current header behavior.
  *
  * Headers that nothing reads yet are deliberately **not** added here. An
  * unread `x-er-dataset` would be a third dead primitive of the kind this

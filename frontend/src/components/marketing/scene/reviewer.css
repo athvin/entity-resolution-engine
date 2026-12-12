@@ -1,7 +1,7 @@
 /* /features/review's reviewer (reviewer.tsx). Grayscale; the outcome is
    carried by words and structure (one entity or two), never by hue. Motion
    is the house `rise-in` on what a decision adds: an occasional action, a
-   standard animation (frontend-design-system's motion gate). */
+   standard animation. */
 
 .reviewer {
   display: grid;

@@ -1,4 +1,4 @@
-//! Standardization primitives (port of `src/er/std/*`, DesignDoc.md S4.2).
+//! Standardization primitives, ported from the retired Python implementation.
 //!
 //! In the retired Python/dbt implementation the standardization *stage* ran as
 //! dbt SQL macros with these classes as their oracles. Reproduced here in Rust

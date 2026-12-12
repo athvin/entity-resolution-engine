@@ -1,6 +1,6 @@
 ---
 name: entity-framework
-description: Explains this repo's entity framework — the YAML-driven schema and SQL governance where every table is an entity.yaml, every persistent SQL statement is a declared .sql+.yaml file (or a plan-vector-tested generator), and er-entity-gen emits the Rust structs, DuckLake/Postgres DDL, Arrow schemas, TypeScript bindings and typed query functions. Use when adding or changing a table, column, or SQL statement; when adding a lake read or write; when `er-entity verify`, an E0xx diagnostic, the oracle, or a posterity gate (declared_names, freeform_sql, lake e2e, pg coverage) fails; or when asked how entities/ or the generated er-entities crate works. For an E0xx remedy, the oracle's verdict and the analyser's internals — the rewrite step, partial mode and the planner stubs — see sql-analysis; for the engine's golden-governed model SQL see er-matching; for the OpenAPI document see api-contract; for the boot reconciler see er-server-control-plane.
+description: Explains this repo's entity framework — the YAML-driven schema and SQL governance where every table is an entity.yaml, every persistent SQL statement is a declared .sql+.yaml file (or a plan-vector-tested generator), and er-entity-gen emits the Rust structs, DuckLake/Postgres DDL, Arrow schemas, TypeScript bindings and typed query functions. Use when adding or changing a table, column, or SQL statement; when adding a lake read or write; when `er-entity verify`, an E0xx diagnostic, the oracle, or a posterity gate (declared_names, freeform_sql, lake e2e, pg coverage) fails; or when asked how entities/ or the generated er-entities crate works. For local gates see rust-conventions; for CI wiring see ci-and-supply-chain.
 ---
 
 # The entity framework
@@ -127,8 +127,8 @@ for every field), regenerate, commit. Control-plane tables boot from the
 generated `POSTGRES_BASELINE`; lake tables are created in every tenant lake by
 the reconciler at the next job start, provisioning or deploy sweep; never
 hand-write DDL. A lake relation that is engine-internal (not an entity) goes in
-the `er-schema` registry instead — those are the only two doors ("there is no
-third place", CONTRIBUTING.md). A lake *entity* must also appear in that
+the `er-schema` registry instead — those are the only two doors. A lake
+*entity* must also appear in that
 registry (the spec list in `er-schema`'s `model.rs`, read at runtime through
 `all_specs()`, with the golden JSON updated), because the declared-names gates
 read the registry.
@@ -256,9 +256,8 @@ hash does not need a build at that commit, since `Catalog::load_dir` over a
 The full rule table with remedies, and the exact spelling of every idiom above:
 [references/statements.md](references/statements.md), which is the canonical
 copy of both. Some codes the design doc documents are **not implemented** and
-never fire; which ones is derived rather than maintained, so read the generated
-diagnostics reference in the sql-analysis skill rather than trust a list here.
-That skill also owns the analyser's internals and the rewrite step.
+never fire; the analyser in `er-sql-check` is authoritative about which codes
+exist, so never claim an unimplemented rule in a review.
 
 Those are the **statement** rules (`E0xx`, in `er-sql-check`). The **entity**
 rules (`V0xx`, in `er-entity-lint`) are a separate family and documented

@@ -3,7 +3,7 @@
 # `.mcp.json` so the two configurations cannot be hand-drifted.
 #
 # The skills and the project instructions reach Codex through symlinks
-# (`.agents/skills`, `AGENTS.md`; see `scripts/ci/agent-bridge-check.sh`). The
+# (`.agents/skills`; see `scripts/ci/agent-bridge-check.sh`). The
 # MCP servers cannot, and that is a measured fact rather than an assumption:
 # a project-level `.codex/config.toml` IS merged into the session config — a
 # `sandbox_mode` set there takes effect — but its `[mcp_servers.*]` table is

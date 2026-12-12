@@ -10,10 +10,8 @@
 //! dashboard panel renders an honest-looking empty chart rather than an error,
 //! and the gap is invisible precisely to the person relying on it.
 //!
-//! So the declarations here are the source of truth, the observability skill's
-//! `references/telemetry-reference.md` is generated from them and byte-compared,
-//! and `tests/cardinality.rs` checks
-//! the one property that costs money if it slips.
+//! So the declarations here are the source of truth, and
+//! `tests/cardinality.rs` checks the one property that costs money if it slips.
 //!
 //! ## The cardinality rule, with the arithmetic that motivates it
 //!
@@ -304,77 +302,3 @@ pub const METRICS: &[Metric] = &[
         series: 4,
     },
 ];
-
-/// Render the reference document.
-///
-/// Byte-compared by `tests/reference.rs`, so this function's output IS the
-/// committed doc. Formatting is pinned here rather than left to a formatter,
-/// for the reason the generated entity-lint reference already learned: a generator whose
-/// output depends on an external tool's version fails the comparison for a
-/// reason that has nothing to do with the content.
-#[must_use]
-pub fn reference() -> String {
-    // Written with `write!` rather than by pushing formatted temporaries:
-    // clippy's `format_push_string` rejects the latter, which allocates a
-    // String per fragment only to copy and drop it. The writes cannot fail —
-    // the target is a String — so the results are discarded.
-    use core::fmt::Write as _;
-
-    let mut out = String::new();
-    out.push_str("# Telemetry reference\n\n");
-    out.push_str(
-        "GENERATED from `rust/crates/er-obs/src/registry.rs` by its own test. Do not\n\
-         hand-edit: `cargo test -p er-obs reference` byte-compares this file, and\n\
-         `UPDATE_EXPECT=1 cargo test -p er-obs reference` rewrites it.\n\n",
-    );
-    out.push_str(
-        "A metrics table written by hand is how a metric ends up documented and never\n\
-         emitted, which reads as coverage rather than as a gap — its dashboard panel\n\
-         renders an honest-looking empty chart. The registry is therefore the source\n\
-         of truth and this file is its output.\n\n",
-    );
-
-    out.push_str("## Contents\n\n- [Metrics](#metrics)\n- [Dimensions a metric may never carry](#dimensions-a-metric-may-never-carry)\n\n");
-    out.push_str("## Metrics\n\n");
-    out.push_str("| Metric | Kind | Unit | Dimensions | Series |\n");
-    out.push_str("|---|---|---|---|---|\n");
-    let mut total = 0;
-    for m in METRICS {
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | `{}` | {} | {} |",
-            m.name,
-            m.kind.as_str(),
-            m.unit,
-            m.dimensions
-                .iter()
-                .map(|d| format!("`{d}`"))
-                .collect::<Vec<_>>()
-                .join(", "),
-            m.series,
-        );
-        total += m.series;
-    }
-    let _ = write!(out, "\n**{total} series in total.**\n\n");
-
-    for m in METRICS {
-        let _ = write!(out, "### `{}`\n\n{}\n\n", m.name, m.description);
-    }
-
-    out.push_str("## Dimensions a metric may never carry\n\n");
-    out.push_str(
-        "Each is unbounded or tenant-scoped, and each would turn one metric into\n\
-         hundreds of billable series that grow without anyone choosing to grow them.\n\
-         Under `awsemf` a distinct dimension set is a CloudWatch custom metric at\n\
-         roughly $0.30/month: pairing each declared statement with two outcomes\n\
-         creates hundreds of series for one histogram in one developer's dev\n\
-         namespace.\n\n\
-         All of them are available on spans, which is where high-cardinality identity\n\
-         belongs. `tests/cardinality.rs` enforces this.\n\n",
-    );
-    for d in FORBIDDEN_DIMENSIONS {
-        let _ = writeln!(out, "- `{d}`");
-    }
-    out.push('\n');
-    out
-}

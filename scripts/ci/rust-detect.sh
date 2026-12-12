@@ -45,7 +45,7 @@ push)
 esac
 [ "${FULL_CI:-false}" != true ] || full=true
 if [ "$full" = true ]; then
-    verdict=$(printf 'code=true\nerd=true\ndrift=true\nempty=false')
+    verdict=$(printf 'code=true\nerd=true\nempty=false')
     changed=''
 else
     changed="$(git diff --no-renames --name-only "$range")"

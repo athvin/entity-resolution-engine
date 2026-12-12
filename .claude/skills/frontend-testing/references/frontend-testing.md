@@ -1,13 +1,10 @@
 # Frontend quality & testing (living standard)
 
 What gates the frontend, what belongs in which test tier, and the rules that keep
-the bar from drifting. The companion to [frontend-design.md](../../frontend-design-system/references/frontend-design.md),
-which holds the product design — if this file and that one disagree about intent,
-**the design doc wins and this one is stale.**
+the bar from drifting.
 
-Written 2026-10-20, alongside the program in PRs #187–#201. Engineering-level
-setup (how to run things, the dev substrate) stays in
-[frontend/README.md](../../../../frontend/README.md); this is the *why* and the
+Written 2026-10-20, alongside the program in PRs #187–#201. Commands live in
+`frontend/package.json` and the root `Makefile`; this is the *why* and the
 *definition of done*.
 
 ---
@@ -144,9 +141,8 @@ property, not a screen.
 
 `tests/functional/a11y.spec.ts` holds a hardcoded `SCREENS` array. **A screen
 not in that array is silently unchecked** — the gate passes having examined
-nothing about it. Which routes are currently missing is derived rather than
-remembered: `make skills-check` regenerates the list in the `frontend-data-ui`
-skill's `references/screens.md` from the route tree.
+nothing about it. Keep the array synchronized with the route tree whenever
+routes change.
 
 Two shape rules when adding an entry:
 
@@ -350,21 +346,13 @@ the allowlist does not quietly accumulate.
 fails and gets looked at. That is the point: the risk is a copyleft dependency
 arriving unnoticed in a transitive bump.
 
-### The monochrome rule
+### Colour tokens
 
-`.claude/skills/frontend-design-system/references/frontend-design.md` §3.3: *"Black and white, period… no brand accent, no
-colored chips or badges, no palette. This is a standing constraint on every
-surface and component, not a launch-phase simplification."*
-
-That was stated in three places and enforced by nothing, and the codebase had
-drifted: **12 component files, 47 colour utilities** using emerald, red and amber
-to encode meaning. The `no-restricted-syntax` rule in `eslint.config.mjs` now
-rejects Tailwind palette utilities in string and template literals.
-
-**The grayscale rule itself was lifted on 2026-11-29** for the client-facing
-redesign: the app now has a `brand` accent and `positive` / `caution` /
-`negative` state tokens. The lint rule stays, because a raw palette utility is
-still the drift it was written to stop. The techniques below are what replaced
+The app was originally grayscale. It gained a `brand` accent and `positive` /
+`caution` / `negative` state tokens in the client-facing redesign on 2026-11-29.
+The `no-restricted-syntax` rule in `eslint.config.mjs` rejects raw Tailwind
+palette utilities in string and template literals, keeping colour within those
+semantic tokens. The techniques below are what replaced
 hue while the rule held, and they stay in place: a state colour is added on top
 of the glyph, side or label, never instead of it.
 
@@ -527,9 +515,9 @@ load, with no OOM. When nothing under `rust/` has changed, reuse the image:
 
 Since #645 a dispatcher claims nothing without an executor, and the executor's
 only route to a pod is an in-cluster Kubernetes identity. #638 decided that
-anything needing real job execution points at kind, and §13 of
-[batch-orchestration-design.md](../../er-engine-ops/references/batch-orchestration-design.md)
-refuses a local or in-process executor. So the host dev stack
+anything needing real job execution points at kind; the executor in
+`rust/crates/er-server/src/executor.rs` runs work in Kubernetes pods rather than
+locally or in the API process. So the host dev stack
 (`make frontend-dev`) serves the API and runs **no job at all** — not a
 provision, not a run, not a train.
 

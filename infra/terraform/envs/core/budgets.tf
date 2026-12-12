@@ -1,4 +1,4 @@
-# The two-tier cost ladder (plan-to-aws.md 0.8). Created by CLI during bootstrap
+# The two-tier cost ladder. Created by CLI during bootstrap
 # and imported here so they live under Terraform like everything else.
 #
 # The tiers are named for their ROLE, not their amount. They were originally

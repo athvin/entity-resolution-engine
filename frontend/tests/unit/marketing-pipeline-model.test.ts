@@ -1,8 +1,6 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { describe, expect, it } from "vitest";
 
+import { OWNER_CONFIRMED_FEATURES, VERIFIED_FEATURES } from "../verified-features";
 import publicDoc from "@/lib/api/openapi.public.json";
 import {
   DESTINATIONS,
@@ -26,7 +24,7 @@ import {
  * The /product pipeline builder (#1626) shows real operations with
  * illustrative values, and offers only pieces a customer can set up today.
  * These tests hold it to both: `openapi.public.json` for every call, and
- * docs/feature-inventory.md for every source and destination.
+ * `tests/verified-features.ts` for every source and destination.
  */
 
 type Schema = {
@@ -190,9 +188,9 @@ describe("the pipeline itself", () => {
     expect(withSource(POSTER, "csv", "hourly").sources.csv).toBe("upload");
   });
 
-  it("offers only pieces the feature inventory marks VERIFIED", () => {
-    // The inventory row each piece stands on. A piece added here without a
-    // VERIFIED row (S3 before #1606, a chosen trigger before #1607) fails.
+  it("offers only verified or owner-confirmed pieces", () => {
+    // The feature each piece stands on. A piece added here without a
+    // verified feature (S3 before #1606, a chosen trigger before #1607) fails.
     const ROWS: Record<string, string> = {
       salesforce: "Scheduled pulls",
       api: "Push records by API",
@@ -202,24 +200,14 @@ describe("the pipeline itself", () => {
       webhook: "Webhooks",
       export: "Bulk export by API",
     };
-    // Writeback is claimed for Salesforce only, by the owner's decision of
-    // 2026-12-02 recorded in the inventory, not by a VERIFIED row.
-    const OWNER_CONFIRMED = new Set(["writeback"]);
-    const inventory = readFileSync(
-      path.resolve(__dirname, "../../../docs/feature-inventory.md"),
-      "utf8",
-    );
-    const status = (feature: string) =>
-      inventory
-        .split("\n")
-        .find((line) => line.split("|")[1]?.trim() === feature)
-        ?.split("|")[3]
-        ?.trim();
     for (const key of [...SOURCES.map((s) => s.key), ...DESTINATIONS.map((d) => d.key)]) {
-      const row = ROWS[key];
-      expect(row, `${key} names its inventory row`).toBeDefined();
-      if (OWNER_CONFIRMED.has(key)) continue;
-      expect(status(row ?? ""), `${key}: "${row ?? ""}"`).toBe("VERIFIED");
+      const feature = ROWS[key];
+      expect(feature, `${key} names its feature`).toBeDefined();
+      if (OWNER_CONFIRMED_FEATURES.has(feature ?? "")) {
+        expect(key).toBe("writeback");
+        continue;
+      }
+      expect(VERIFIED_FEATURES.has(feature ?? ""), `${key}: "${feature ?? ""}"`).toBe(true);
     }
   });
 });

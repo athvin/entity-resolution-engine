@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# codex-hooks-sync — install this repo's guard and Symposium startup into Codex.
+# codex-hooks-sync — install this repo's command guard into Codex.
 #
 # `.claude/settings.json` wires `scripts/hooks/aws-write-guard.sh` as a
 # `PreToolUse` hook and carries a `permissions.deny` list. Neither reaches
@@ -9,9 +9,8 @@
 # inside its Claude-Code *migration* reader, which is what makes them look
 # repo-scoped).
 #
-# Symposium's root SessionStart command is also Claude-specific. Derive its
-# Codex equivalent from that command, using the same shared wrapper, so
-# dependency-matched Rust skills sync for both agents.
+# Synchronization also removes the retired Symposium SessionStart entry while
+# preserving every other SessionStart hook.
 #
 # Like the MCP servers, these hooks are per-developer state and the repo's job
 # is to derive them rather than to document them:
@@ -89,30 +88,12 @@ deny_count=$(jq -r '[.permissions.deny[]? | select(startswith("Bash("))] | lengt
 [ "${deny_count:-0}" -gt 0 ] ||
 	die "no Bash(...) entries under .permissions.deny in $settings — the deny list would be empty, which is not a guard"
 
-# There must be exactly one Claude Code Symposium startup command to translate.
-# A missing or duplicated command is drift, not a successful empty sync.
-symposium_template=$(jq -r '[.hooks.SessionStart[]?.hooks[]?.command // empty | select(contains("scripts/hooks/symposium-session-start.sh"))] | if length == 1 then .[0] else empty end' "$settings")
-[ -n "$symposium_template" ] || die "expected one Symposium SessionStart command in $settings"
-[[ "$symposium_template" == *'$CLAUDE_PROJECT_DIR'* ]] ||
-	die "Symposium SessionStart no longer uses CLAUDE_PROJECT_DIR — update the Codex derivation"
-[[ "$symposium_template" == *' claude' ]] ||
-	die "Symposium SessionStart no longer selects claude — update the Codex derivation"
-symposium_command="${symposium_template//\$CLAUDE_PROJECT_DIR/$root}"
-symposium_command="${symposium_command/% claude/ codex}"
-
-# The marker is how this script finds its own entry again on a re-run or a
-# --remove, without disturbing hooks a developer added by hand.
+# Markers identify this installer’s guard and the retired Symposium entry.
 marker="er-codex-pretooluse-guard"
+symposium_marker="er-codex-symposium-session-start"
 entry=$(jq -n --arg cmd "ER_REPO_ROOT=$root bash $guard" --arg m "$marker" '{
   type: "command",
   timeout: 20,
-  command: $cmd,
-  description: $m
-}')
-symposium_marker="er-codex-symposium-session-start"
-symposium_entry=$(jq -n --arg cmd "$symposium_command" --arg m "$symposium_marker" '{
-  type: "command",
-  timeout: 30,
   command: $cmd,
   description: $m
 }')
@@ -123,9 +104,9 @@ if [ -f "$hooks_file" ]; then
 	existing=$(cat "$hooks_file")
 fi
 
-# Drop any previous copy of ours, keep everything else, then append if
-# installing. Idempotent by construction: install twice, one entry.
-updated=$(printf '%s' "$existing" | jq --argjson e "$entry" --arg m "$marker" --argjson se "$symposium_entry" --arg sm "$symposium_marker" --arg mode "$mode" '
+# Drop previous managed entries, keep everything else, then append the guard if
+# installing. Idempotent by construction: install twice, one guard entry.
+updated=$(printf '%s' "$existing" | jq --argjson e "$entry" --arg m "$marker" --arg sm "$symposium_marker" --arg mode "$mode" '
   (.hooks //= {})
   | (.hooks.PreToolUse //= [])
   | .hooks.PreToolUse = [
@@ -145,9 +126,6 @@ updated=$(printf '%s' "$existing" | jq --argjson e "$entry" --arg m "$marker" --
       | .hooks |= map(select((.description // "") != $sm))
     ]
   | .hooks.SessionStart = [ .hooks.SessionStart[] | select((.hooks | length) > 0) ]
-  | if $mode == "remove" then . else
-      .hooks.SessionStart += [ { hooks: [ $se ] } ]
-    end
   | if (.hooks.SessionStart | length) == 0 then del(.hooks.SessionStart) else . end
 ')
 
@@ -162,11 +140,11 @@ mkdir -p "$codex_home"
 printf '%s\n' "$updated" >"$hooks_file"
 
 if [ "$mode" = remove ]; then
-	printf 'codex-hooks-sync: removed the guard and Symposium startup from %s\n' "$hooks_file"
+	printf 'codex-hooks-sync: removed the guard and any legacy Symposium startup from %s\n' "$hooks_file"
 	exit 0
 fi
 
-printf 'codex-hooks-sync: installed guard and Symposium startup into %s (%d deny-list pattern(s) derived)\n' "$hooks_file" "$deny_count"
+printf 'codex-hooks-sync: installed guard into %s (%d deny-list pattern(s) derived); removed any legacy Symposium startup\n' "$hooks_file" "$deny_count"
 cat <<'EOF'
 
 Hooks Codex has not trusted are SKIPPED SILENTLY. Do one of these or you have

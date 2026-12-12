@@ -49,8 +49,8 @@ detect() {
     GITHUB_OUTPUT="$tmp/out" bash "$tmp/repo/scripts/ci/$1-detect.sh" > "$tmp/detect.log" 2>&1 || return $?
   tr '\n' ' ' < "$tmp/out"
 }
-rust_all='code=true erd=true drift=true empty=false '
-rust_skip='code=false erd=false drift=false empty=false '
+rust_all='code=true erd=true empty=false '
+rust_skip='code=false erd=false empty=false '
 for event in pull_request push; do
   expect "frontend $event: marketing subset" "$site" "$(detect frontend "$event")"
   expect "Rust $event: no compile" "$rust_skip" "$(detect rust "$event")"

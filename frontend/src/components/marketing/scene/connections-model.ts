@@ -13,7 +13,7 @@
  * either direction — is #1604 and #1605; when they ship, `scope` becomes
  * "org" for every connection here and the copy says so.
  *
- * Only connections docs/feature-inventory.md marks VERIFIED (or the owner
+ * Only connections tests/verified-features.ts marks VERIFIED (or the owner
  * confirmed) are on the shelf. S3 waits on #1606 (in) and #1607 (out), SFTP
  * on its tickets' reopening under #1602; each is one more entry in
  * CONNECTIONS when it ships. React-free, so the tests import it directly.

@@ -1,4 +1,4 @@
-# Task 0.5 (infrastructure.md §8.6): the two things that cannot be backfilled —
+# The two things that cannot be backfilled —
 # an organization trail with log-file validation, delivered to a bucket in the
 # management account (no workloads, no standing access) under compliance-mode
 # Object Lock, so the principals a log records can never delete it.

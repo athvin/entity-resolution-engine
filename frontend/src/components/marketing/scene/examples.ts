@@ -25,7 +25,7 @@ import {
  *
  * Fictional presentation data only, held to `meridian.ts`'s rules: `.example`
  * domains, 555-01xx numbers (US, because phone cleaning is NANP only), and
- * only the cleaning and comparisons `docs/feature-inventory.md` marks
+ * only the cleaning and comparisons `tests/verified-features.ts` marks
  * VERIFIED. The weights are illustrative; every score drawn from them goes
  * through `score.ts`, so nothing printed is typed by hand.
  */

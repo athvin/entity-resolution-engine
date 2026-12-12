@@ -82,7 +82,7 @@ reqwest = { workspace = true, features = ["blocking", "json"] }
 hex = { workspace = true }
 # Email (§7.5): SES via the API, not the SMTP interface, so the pod's EKS Pod
 # Identity credentials sign the call and no static access key is ever minted
-# (this is infrastructure.md §9.3's scheduled exit, taken before the credential
+# (the scheduled exit from long-lived credentials, taken before the credential
 # it retires was created).
 #
 # `default-features = false` throughout, deliberately — the defaults are

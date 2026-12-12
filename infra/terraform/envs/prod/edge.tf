@@ -750,7 +750,7 @@ resource "aws_wafv2_web_acl" "edge" {
   # apply time, invisible to `validate` and to `plan`, and it cost one failed
   # prod apply (#911) that had already created the certificate, the load
   # balancer, both listeners and both DNS records before reaching this resource.
-  description = "Rate limits on the unauthenticated write paths and the public API host - see infrastructure.md 4.1"
+  description = "Rate limits on the unauthenticated write paths and the public API host"
 
   scope = "REGIONAL"
 

@@ -59,8 +59,8 @@ on the dependency PRs later combined into #952.
 
 These are not preferences. Mismatching them does not produce a version
 conflict — it produces a **type mismatch**, because the `LogicalPlan` and arrow
-types have to be the same types across the boundary. See the sql-analysis
-skill.
+types have to be the same types across the boundary. The planner integration
+lives in `rust/crates/er-sql-check/`.
 
 Both are excluded from major updates in `.github/dependabot.yml`, and each
 exclusion carries the error that proved it — arrow 60 against the then-current

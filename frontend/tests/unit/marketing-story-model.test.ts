@@ -6,7 +6,7 @@ import { DEMO_DATASETS, SOURCE_NAMES } from "@/components/marketing/demo/story-m
 /**
  * Home's chapter 03 datasets. A dataset resolves exactly one kind of record,
  * fixed when it is created, and the product has two: person and account
- * (docs/feature-inventory.md, "People and companies"). A dataset the product
+ * (tests/verified-features.ts, "People and companies"). A dataset the product
  * could not hold is a claim the page cannot make.
  */
 describe("home's demo datasets", () => {

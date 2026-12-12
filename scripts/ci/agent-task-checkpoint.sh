@@ -7,7 +7,7 @@
 # spot reclaim), which is why the agent is asked to push after every step
 # rather than trusting this.
 #
-# `git add -A` IS CORRECT HERE AND ONLY HERE. CLAUDE.md forbids it because the
+# `git add -A` IS CORRECT HERE AND ONLY HERE. The shared-checkout rule forbids it because the
 # repo's worktrees share a clone and staging everything commits another
 # session's half-finished work. This runs on a disposable runner checkout that
 # nothing else writes to, and the whole point is to lose nothing — an explicit

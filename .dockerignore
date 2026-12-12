@@ -15,11 +15,7 @@ artifacts
 .hypothesis
 **/.DS_Store
 
-# Documentation and repository automation are not runtime inputs.
-docs
-README.md
-CONTRIBUTING.md
-DesignDoc.md
+# Repository automation is not a runtime input.
 .github
 
 # The web UI is its own deployable; keep it out of the pipeline image and its build cache.

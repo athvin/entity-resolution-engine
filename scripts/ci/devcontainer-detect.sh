@@ -5,7 +5,7 @@
 # a required status check and so could legally carry one. #584 asked for it this
 # way for a specific reason: a `paths:`-filtered workflow NEVER REPORTS on a PR
 # it skips, and a required context that never reports blocks every PR forever
-# (CLAUDE.md; the ci-and-supply-chain skill). So promoting this job to required
+# (the ci-and-supply-chain skill). So promoting this job to required
 # later must be a branch-protection edit, not a workflow rewrite — which it only
 # is if the skip is already expressed as a job that reports `skipped`.
 #

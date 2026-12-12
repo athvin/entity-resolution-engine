@@ -14,4 +14,3 @@ mod adopts_parent_context;
 mod cardinality;
 mod no_pii_in_exported_spans;
 mod otlp_export;
-mod reference;

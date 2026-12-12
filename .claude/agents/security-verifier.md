@@ -1,6 +1,6 @@
 ---
 name: security-verifier
-description: Adversarial verifier for the /pentest campaign. Takes a single candidate finding and tries to REFUTE it in fresh context, with read and run-tests tools only. A finding is CONFIRMED only if this agent independently reproduces it. This is the mechanism that keeps the campaign free of speculative findings.
+description: Adversarial verifier for a security finding. Takes a single candidate finding and tries to REFUTE it in fresh context, with read and run-tests tools only. A finding is CONFIRMED only if this agent independently reproduces it. This is the mechanism that keeps the campaign free of speculative findings.
 tools: Read, Grep, Glob, Bash
 ---
 

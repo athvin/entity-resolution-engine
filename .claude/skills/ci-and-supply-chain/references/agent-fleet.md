@@ -165,8 +165,8 @@ Each row is a deliberate correction:
 | `model`/`max_turns` as free strings interpolated into `claude_args` | `choice` / `number` | `claude_args` is shell-parsed. A free string there is a flag-injection point |
 | Actions by tag (`@v1`, `@v2`, `@v4`) | Commit-SHA pins with a `# vTAG` comment, each release at least two weeks old | Repository policy (ci-and-supply-chain skill) |
 | `create-github-app-token` with `app-id` | `client-id` (v3.3.0) | `app-id` is deprecated in v3 |
-| A new `CLAUDE.md` with `cargo test` / `cargo clippy` | The existing `CLAUDE.md`, plus the rust-gate cheap half | The gate here is `make check`, cargo runs from `rust/`, and agents defer the long half to CI |
-| Karpenter NodePool **plus** an SQS interruption queue and EventBridge rules | A `karpenter.sh/v1` NodePool only | EKS Auto Mode runs Karpenter and owns interruption handling. Installing or configuring Karpenter here is wrong (infra-platform skill) |
+| A new root instruction file with `cargo test` / `cargo clippy` | The retained skills, plus the rust-gate cheap half | The gate here is `make check`, cargo runs from `rust/`, and agents defer the long half to CI |
+| Karpenter NodePool **plus** an SQS interruption queue and EventBridge rules | A `karpenter.sh/v1` NodePool only | EKS Auto Mode runs Karpenter and owns interruption handling; the NodePool CRD is the only Karpenter resource this repository configures |
 | IRSA for the runner service account | EKS Pod Identity | There is no OIDC provider for workloads. IRSA annotations do nothing here |
 | `infra/modules/arc`, `infra/envs/prod/agents.tf`, `helm_release` | Values under `infra/k8s/arc/`, installed by a script on the `scripts/obs_up.sh` pattern, on **`er-dev`** | Terraform owns the cloud and Helm owns the cluster. Prod never runs agents |
 | ARC `containerMode: kubernetes` + PVC + `container: image` | The agent image **is** the runner image | No container hooks, no RWO volume to schedule around, workspace on local NVMe, and Pod Identity reaches the process directly |
@@ -201,8 +201,7 @@ Requests* (`L-34B43A08`) and *Running On-Demand Standard instances*
 (`L-1216C47A`) both read 8 vCPU applied. The 2026-10-11 increase requests closed
 without being granted. The `app` and `system` nodes take 4, which leaves less
 than one 8-vCPU node. An ARC runner pod would sit `Pending` with no scheduling
-event, forever (aws-account-operations skill, `.claude/skills/infra-platform/references/infrastructure.md` §5). The
-quota is shared with prod, since there is one account. Size the request as
+event, forever. The quota is shared with prod, since there is one account. Size the request as
 `maxRunners × node vCPU` plus the pipeline runner pools plus 4. At 8-vCPU nodes,
 a cap of 5 agents needs about 48 for agents alone. Ask for 64 and confirm the
 *applied* value afterwards.
@@ -226,7 +225,7 @@ Then:
   0` and a `maxRunners` the quota can actually honour. The runner container
   image is `er-agent:<sha>`. Mount an `emptyDir` with an explicit `sizeLimit` at
   `/home/runner/_work`, and set `requests.ephemeral-storage`. These are the same
-  two load-bearing limits `.claude/skills/infra-platform/references/infrastructure.md` §5.3 sets on pipeline runners.
+  two load-bearing limits used by pipeline runners.
 - **ARC's own GitHub App**, separate from the publish App, with *Administration*
   read/write on this repository. Its key lives in Secrets Manager
   (`envs/dev/secrets.tf`), projected by External Secrets through the existing

@@ -1,4 +1,4 @@
-# Bootstrap stack 1 of 2 (infrastructure.md §14, rev 4): the Organization —
+# Bootstrap stack 1 of 2: the Organization —
 # kept only because Identity Center requires an organization instance — and
 # the parked former-nonprod member account. The rev 1-3 OUs, SCPs, and prod
 # account were removed when the operator collapsed to a single account (§3);

@@ -1,10 +1,7 @@
-//! The Kubernetes half of the batch-orchestration design (§6, carried by the
-//! `er-engine-ops` skill): the
-//! [`PodApi`] seam the dispatcher launches and watches through (one production
-//! implementation over `kube`, one scripted test double in er-server's tests),
-//! the per-attempt Job manifest rendering, the watch discipline, and the pure
-//! pre-start and terminal classifiers of §6.5 — every row of those tables is a
-//! unit test here.
+//! Kubernetes batch orchestration: the [`PodApi`] seam the dispatcher launches
+//! and watches through (one production implementation over `kube`, one scripted
+//! test double in er-server's tests), per-attempt Job manifest rendering, watch
+//! discipline, and pure pre-start and terminal classifiers.
 //!
 //! The crate deliberately holds no Postgres and no engine: it turns platform
 //! evidence into verdicts; er-server's dispatcher turns verdicts into

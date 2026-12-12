@@ -132,7 +132,7 @@ for wf in "${workflows[@]}"; do
 	[ -n "$out" ] || continue
 	while IFS=$'\t' read -r ln reason; do
 		[ -n "$ln" ] || continue
-		echo "workflow-shell-check: $wf:$ln — $reason; move it to scripts/ci/ (CLAUDE.md, conventions)" >&2
+		echo "workflow-shell-check: $wf:$ln — $reason; move it to scripts/ci/ (repository convention)" >&2
 		fail=1
 	done <<< "$out"
 done

@@ -3,7 +3,7 @@
  *
  * Written from general practice, not from customer data: no statistics, no
  * customer stories. Where an article mentions DupeZero it describes only what
- * docs/feature-inventory.md marks VERIFIED. Slugs must match MARKETING_PATHS in
+ * tests/verified-features.ts marks VERIFIED. Slugs must match MARKETING_PATHS in
  * src/lib/site/routes.ts.
  */
 export interface ArticleSection {

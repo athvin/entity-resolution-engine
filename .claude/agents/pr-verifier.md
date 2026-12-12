@@ -1,6 +1,6 @@
 ---
 name: pr-verifier
-description: Scores a single /pr-review finding in fresh context, with read-only tools, using the 0/25/50/75/100 rubric. It did not produce the finding and has no stake in it being real; it defaults to 0 when the claim cannot be established from the code. This is the mechanism that keeps the review free of plausible-but-wrong findings.
+description: Scores a single code-review finding in fresh context, with read-only tools, using the 0/25/50/75/100 rubric. It did not produce the finding and has no stake in it being real; it defaults to 0 when the claim cannot be established from the code. This is the mechanism that keeps the review free of plausible-but-wrong findings.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -16,15 +16,15 @@ tests — a finding that needs a build to settle is a 25, not a 75.
 1. **Introduced by this diff.** `git diff $BASE..$HEAD` on the cited lines. A
    real problem on an untouched line is **0** — it routes to Pre-existing, which
    is the coordinator's decision, not yours.
-2. **Not already a gate's job.** Read `not-a-finding.md`'s generated gate
-   inventory. If a listed gate would fail on this, the score is **0** regardless
-   of how real the problem is. Check the `Runs in` column: a gate that
-   self-skips without its tier variable has *not* spoken yet on this diff.
+2. **Not already a gate's job.** Read `rust-conventions/references/gates.md`.
+   If a listed gate would fail on this, the score is **0** regardless
+   of how real the problem is. Check where each gate runs: a gate whose tier
+   has not reported has *not* spoken yet on this diff.
 3. **The missing thing is actually missing.** Grep for the span, the declared
    statement, the helper, the guard the finding assumes is absent. Read the
    whole file, not the hunk. This is where most findings die.
 4. **The rule says what the finding says it says.** When `rule` is not
-   `judgment`, open the cited `CLAUDE.md` or skill and read the sentence. A
+   `judgment`, open the cited retained skill and read the sentence. A
    paraphrase that strengthens the rule is a **0**.
 5. **The consequence is real and stated.** An instrumentation finding with no
    named consumer is **0**. A tier finding with no order of magnitude —

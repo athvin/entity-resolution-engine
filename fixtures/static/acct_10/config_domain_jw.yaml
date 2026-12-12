@@ -12,8 +12,8 @@ entity_type: account
 #
 # That alone still resolves to 9 clusters, because `auto_merge: 0.95` admits both
 # (p=0.999758 and p=0.952082). The corpus resolves exactly at
-# `full_agreement_bits: 44` + this level + `auto_merge: 0.99`. See README.md and
-# the three gates in `er-cli/tests/acct_e2e.rs`.
+# `full_agreement_bits: 44` + this level + `auto_merge: 0.99`. See the three
+# gates in `er-cli/tests/acct_e2e.rs`.
 
 # NOTE on `comparisons` and `blocking`: unlike `acct_base` and `acct_test`, which
 # each declare a single `company_name` comparison and a single domain blocking
