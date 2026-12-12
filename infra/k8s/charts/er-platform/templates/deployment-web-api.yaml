@@ -6,28 +6,16 @@
 #     run a dispatcher, and the flag that once could is gone (#645).
 #   - er-web (Next.js BFF): the browser-facing tier on :3000, talking to the
 #     API over localhost. The only container exposed via the Ingress.
-# Postgres stays its own StatefulSet. Recreate: the init container migrates the
-# control-plane schema, and no old code may see a migrated schema mid-flight.
+# Postgres stays its own StatefulSet. The pre-upgrade migration hook may only
+# add, so old and new replicas can serve together during a rolling update.
 #
 # ---------------------------------------------------------------------------
 # TWO of these, one per colour, and `services.yaml` decides which one serves.
+# Within a colour, two replicas roll with one surge and no unavailable pods.
+# Between colours, the old release remains up until the cutover has drained.
 #
-# `Recreate` and `replicas` stay per-colour rather than becoming a rolling
-# update: WITHIN a colour the semantics are exactly what they were, so
-# redeploying the live colour behaves as it always has. The zero-downtime
-# property comes from the OTHER colour already being up and healthy before the
-# Service selector moves, not from how either one rolls.
-#
-# A colour at `replicas: 0` still renders its Deployment. That is deliberate —
-# it is what makes `--set color.green.replicas=1` a scale-up rather than a
-# create, so the cutover never waits on a first image pull, and it is why the
-# preview Services below always have something to point at.
-#
-# The init container is still here and still migrates in-place. Moving it to a
-# pre-upgrade hook that may only add is the NEXT change (and the reason
-# `er-server migrate --expect-additive` exists); until then a colour deploy
-# carries the same in-place migration it always did, and the colour dimension
-# alone buys the traffic half of blue/green.
+# A colour at `replicas: 0` still renders its Deployment so the preview Service
+# has a stable selector and staging the candidate only changes its replica count.
 # ---------------------------------------------------------------------------
 {{- range $color := list "blue" "green" }}
 {{- $spec := index $.Values.color $color }}
@@ -53,8 +41,12 @@ metadata:
     reloader.stakater.com/auto: "true" # §9.1 — roll on secret rotation
 spec:
   replicas: {{ $spec.replicas }}
+  minReadySeconds: 45
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 6 }}
@@ -66,6 +58,13 @@ spec:
         {{- include "er-platform.labels" $ | nindent 8 }}
     spec:
       serviceAccountName: er-api
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 14 }}
       # Endpoint removal is ASYNCHRONOUS with the SIGTERM: the kubelet signals
       # the containers at the same moment the endpoint controller starts telling
       # kube-proxy and the ALB to stop routing here. A process that drains
