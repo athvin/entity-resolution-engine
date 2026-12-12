@@ -31,7 +31,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use er_server::urlguard::Egress;
-use er_server::{dispatch_pg, pg, webhook};
+use er_server::{pg, webhook};
 
 use crate::common;
 
@@ -263,10 +263,17 @@ async fn webhook_delivery_fires_signed_and_the_guard_refuses_a_blocked_address()
     )
     .await
     .unwrap();
-    let done = dispatch_pg(&client, |_job| Ok(()), Some(&http))
+    let job = pg::claim(&client, pg::org_job_cap())
         .await
         .unwrap()
         .expect("a job to dispatch");
+    pg::mark(&client, &job.id, "succeeded").await.unwrap();
+    let done = er_server::Job {
+        state: "succeeded".to_string(),
+        ..job
+    };
+    webhook::emit_job_event(&client, &done, None).await.unwrap();
+    webhook::drain(&client, &http, 16).await.unwrap();
     assert_eq!(
         done.state, "succeeded",
         "a webhook the server may not reach must not fail the job"

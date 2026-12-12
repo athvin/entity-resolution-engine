@@ -5985,8 +5985,8 @@ fn a_raw_profile_checks_the_latest_delivery_against_the_record_key() {
 /// Profiling the GOLDEN subject — the post-resolution corpus.
 ///
 /// This path was wired and never run. `Subject::Golden` had zero test coverage
-/// anywhere: `lake_e2e` exercised `Standardized` and `Raw`, and `pg_profile`
-/// posted `{"subject": "standardized"}` and `{"subject": "raw"}`, so the arm
+/// anywhere: `lake_e2e` exercised `Standardized` and `Raw`, and `profile`
+/// covered the same two subjects through `ProfileRequest`, so the arm
 /// that opens `golden_records` (or `acct_golden_records`) was dead code as far
 /// as any gate could tell. That is the same shape as `train` sitting in
 /// `SCHEDULABLE_KINDS` with no dispatcher arm — the reason

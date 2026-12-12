@@ -1,17 +1,9 @@
-//! The job-dispatcher loop, shared by the standalone `er-dispatcher` binary and
-//! `er-server`'s in-process mode (the merged `web-api` service). It polls the
-//! Postgres SKIP-LOCKED queue; for each claimed job it opens the org's DuckLake
-//! and runs the matching `er-cli` op IN-PROCESS (no per-run k8s Jobs), marks the
-//! outcome, and emits the `job.<state>` webhook. Idle passes back off; a
-//! Postgres failure is returned (fatal to the caller); `term` requests a drain
-//! of the in-flight job then a clean exit.
-//!
-//! INPUT RESOLUTION (from the org row + env): the lake from `ER_LAKE_CATALOG` +
-//! `ER_LAKE_DATA_PATH`; the config from `ER_CONFIG_PATH`; deliveries from
-//! `<drop_root>/<source>.csv` per configured source; the model from
-//! `ER_MODEL_PATH` + `ER_TF_PATH` (+ `ER_MODEL_VERSION` / `ER_TF_SNAPSHOT_ID`),
-//! with an optional `ER_LEXICON_PATH`. A job whose required inputs are absent is
-//! FAILED with a clear reason, never silently skipped.
+//! The job-dispatcher loop. It polls the Postgres SKIP-LOCKED queue, plans each
+//! claimed job through its compiled DAG, and drives the resulting task attempts
+//! as Kubernetes Jobs through the executor. Schedule ticks, source activation,
+//! auto-ingest, retention, remote-attempt reconciliation and webhook delivery
+//! ride the same loop. Idle passes back off; a Postgres failure is returned;
+//! `term` requests a drain of the in-flight job then a clean exit.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

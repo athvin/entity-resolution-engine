@@ -90,7 +90,7 @@ pub(crate) fn open_lake_env(env: &Value) -> Result<dedupe_core::Session, String>
 ///
 /// # Errors
 /// A missing env key, a lake that will not open, a breaking difference, or a
-/// DDL/ledger failure — each as a message a `FailureClass` can classify.
+/// DDL/ledger failure — each as a message `engine_error_class` can classify.
 pub fn reconcile_lake_env(env: &Value) -> Result<er_entity_diff::Reconciled, String> {
     let session = open_lake_env(env)?;
     er_entity_diff::reconcile_lake(

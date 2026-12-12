@@ -103,14 +103,6 @@ name: infra
 
 on:
   pull_request:
-  # Merge-queue wiring, which nothing consumes today (see rust.yml's trigger
-  # block for why the queue cannot be enabled here). `terraform plan` is a
-  # required context, so this workflow would have to report on queue runs or
-  # every queued PR would wait forever — which is why the trigger is kept
-  # against the day one exists. `detect` diffs the queue's base...head like a PR; `plan`
-  # itself skips here (its `if:` admits only push and same-repo PRs), which
-  # `plan-gate` accepts — the PR already ran its plan, and `validate` still runs.
-  merge_group:
   push:
     branches: [main]
 
@@ -157,8 +149,6 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-          MQ_BASE: ${{ github.event.merge_group.base_sha }}
-          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
         # THE PUSH PATH FAILS SAFE, and the asymmetry is deliberate. A
         # wrongly-skipped *plan* is cosmetic — the PR simply shows nothing. A
         # wrongly-skipped *apply* silently diverges the account from its

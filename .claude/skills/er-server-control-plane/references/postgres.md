@@ -68,7 +68,7 @@ that is correct rather than a bug.
 | `enqueue` | returns the job an identical `(org, idempotency_key)` already created |
 | `claim` | highest-priority `queued` job whose org has no active job, `FOR UPDATE SKIP LOCKED` |
 | `mark` | moves a job to a terminal or running state |
-| `fail_or_retry` | the failure path, distinguishing a retry from a terminal failure |
+| `taskpg::fail_or_retry_task` | archives one failed attempt and inserts a successor while its retry budget remains |
 | `resume_job` | back to `queued`, `not_before = now()`, `finished_at` cleared, with a `resume_run_id` |
 | `get_job`, `list_jobs`, `list_jobs_all` | scoped and cross-org reads |
 | `merge_org_env` | `UPDATE orgs SET env = env || $2` — a shallow merge, not a replace |

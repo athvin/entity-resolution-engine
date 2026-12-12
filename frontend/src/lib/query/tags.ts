@@ -150,15 +150,6 @@ export function useTagApplication(
   );
 }
 
-/** Retire a tag. Admin+ — it affects every subject the tag touched. */
-export function useRetireTag(org: string, ds: string) {
-  return useTagMutation(org, ds, (tagId: string) =>
-    bffFetch(`/api/orgs/${org}/tags/${encodeURIComponent(tagId)}`, {
-      method: "DELETE",
-    }),
-  );
-}
-
 declare module "@/lib/api/contract" {
   interface BffResponseOverrides {
     workspace_create_subject_tag: [

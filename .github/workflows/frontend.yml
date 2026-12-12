@@ -33,12 +33,6 @@ name: frontend
 
 on:
   pull_request:
-  # Merge-queue wiring, which NOTHING CONSUMES TODAY (see rust.yml's trigger
-  # block for why the queue cannot be enabled here). Kept so a queue, if one ever
-  # existed, would not stall on a workflow missing `merge_group:`. `detect`
-  # applies its usual path filter to the queue's own base...head but never
-  # consults the content-addressed pass markers.
-  merge_group:
   push:
     branches: [main]
   schedule:
@@ -101,16 +95,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SUCCESS_BASE: ${{ steps.baseline.outputs.sha }}
           PUSH_AFTER: ${{ github.event.after }}
-          MQ_BASE: ${{ github.event.merge_group.base_sha }}
-          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: bash scripts/ci/frontend-detect.sh
       # CONTENT-ADDRESSED SKIP: a PR whose tested tree is byte-identical, over
       # every path this gate reads, to a tree that already went green on THIS
       # PR skips the gate. rust.yml has the same mechanism, so the key and the
       # whole argument for why it is safe to trust — marker provenance, the
-      # ISO-week bound, and what a skip can and cannot let through with no
-      # merge queue enabled — live in scripts/ci/pass-key.sh.
+      # ISO-week bound, and what a skip can and cannot let through — live in
+      # scripts/ci/pass-key.sh.
       #
       # Bypass with the `ci:full` label (or a workflow re-run after removing a
       # marker) when you want the full gate regardless.

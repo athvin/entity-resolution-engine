@@ -27,8 +27,8 @@
 //! their typed input pins, so it cannot be reduced to data without a second
 //! source of truth that could silently drift from the match it describes.
 //!
-//! So the dispatch tables are parsed, like `dispatch_coverage.rs`'s legacy half,
-//! `egress_guard.rs` and `freeform_sql.rs` do for their own structural claims.
+//! So the dispatch tables are parsed, as `egress_guard.rs` and `freeform_sql.rs`
+//! do for their own structural claims.
 //! The parser is exercised by its own unit tests below — a source scanner that
 //! matches nothing reports a clean tree, so the parser is the part that must be
 //! proven before its verdict means anything.

@@ -335,9 +335,6 @@ export function entityCount(state: AuditState): number {
   return QUEUE_RECORDS - allCalls(state).filter((made) => made.call === "merge").length;
 }
 
-/** The choice "Play it for me" makes on Meridian's pair, and a jump fills in. */
-export const USUAL_DECISION: Call = pairOf("meridian").usual;
-
 export const AUDIT_START: AuditState = {
   scene: "zone",
   mode: "you",
@@ -638,7 +635,6 @@ const { review, autoJoin } = MERIDIAN_THRESHOLDS;
 export function explainScore(pair: GreyPair): string {
   return `${pair.score} sits in your review band, between ${review.toFixed(2)} and ${autoJoin.toFixed(2)}, so a person decides.`;
 }
-export const CLOSE_EXPLAINED = explainScore(pairOf("meridian"));
 
 /** What the AI said about a pair, in one line before its reason. */
 export function answerHeadline(pair: GreyPair, undone = false): string {

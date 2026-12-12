@@ -1709,13 +1709,6 @@ fn sf_error(e: &crate::salesforce::SfError) -> TaskError {
 /// boundary, so something has to read the text. This is the one place that
 /// does it, and it produces an [`er_errors::ErrorClass`] directly.
 ///
-/// It used to go through `pg::FailureClass::classify` — the legacy arm's
-/// classifier — which made new-arm code depend on a type the legacy arm owns
-/// and blocked that type's deletion. The design's §6.5 says the two taxonomies
-/// "collapse into the latter at the executor boundary", and this function IS
-/// that boundary, so the rules live here now. `pg::FailureClass` keeps only
-/// legacy-arm callers and goes with it in Phase 4.
-///
 /// The substring rules are carried over unchanged, deliberately: they match the
 /// message shapes `er-cli` actually produces, and the table in the tests below
 /// pins each one. Order matters — precondition before config before transient,
@@ -1751,10 +1744,9 @@ fn engine_error_class(message: &str) -> er_errors::ErrorClass {
     {
         er_errors::ErrorClass::TransientIo
     } else {
-        // What `pg::FailureClass::Internal` became: the unclassified default,
-        // which `er_errors::UNCLASSIFIED` already defines as `Data`. Not a
-        // silent widening — `stage_failure` has always carried `Data`, so this
-        // is the class that arm produced too.
+        // The unclassified default is `Data`, as `er_errors::UNCLASSIFIED`
+        // already defines it. Not a silent widening — `stage_failure` has
+        // always carried `Data`, so this is the class that arm produced too.
         er_errors::UNCLASSIFIED
     }
 }
@@ -1790,10 +1782,9 @@ mod engine_error_tests {
 
     /// The literal strings this codebase produces, and the class each must get.
     ///
-    /// This table came from `pg_job_failure.rs`, which pinned the same cases
-    /// against `pg::FailureClass`. It moved here with the rules rather than
-    /// being deleted with them: the message shapes are what the assertion is
-    /// really about, and they outlive whichever type does the classifying.
+    /// The message shapes are what the assertion is really about: each one
+    /// reaches the executor boundary as a string and must land in the class
+    /// the retry policy expects.
     #[test]
     fn engine_messages_classify_the_way_the_retry_policy_needs() {
         let cases: &[(&str, ErrorClass)] = &[
