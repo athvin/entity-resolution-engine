@@ -752,6 +752,101 @@ ORDER BY id
         ::er_span::check(&__span, decoded)
     }
 
+    /// The newest job in a repeatable idempotency family, so an active generation can be reused and a terminal generation can be succeeded without replaying it.
+    pub async fn latest_for_idempotency_family(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        dataset_id: Option<&str>,
+        kind: &str,
+        idempotency_family: &str,
+    ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id,
+  dataset_id,
+  kind,
+  params,
+  state,
+  priority,
+  idempotency_key,
+  run_id,
+  attempt,
+  max_attempts,
+  error_class,
+  error_detail,
+  not_before,
+  created_by,
+  schedule_id,
+  resource_class,
+  trace_context,
+  structural_fingerprint,
+  policy_hash,
+  image_digest,
+  clear_number,
+  owner_epoch,
+  created_at,
+  updated_at,
+  started_at,
+  finished_at
+FROM public.jobs
+WHERE org_id = $1
+  AND dataset_id IS NOT DISTINCT FROM $2
+  AND kind = $3
+  AND (idempotency_key = $4
+       OR starts_with(idempotency_key, $4 || ':after:'))
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "latest_for_idempotency_family",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(SQL, &[&org_id, &dataset_id, &kind, &idempotency_family]),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        Ok(rows
+            .iter()
+            .map(|row| super::Job {
+                id: row.get("id"),
+                org_id: row.get("org_id"),
+                dataset_id: row.get("dataset_id"),
+                kind: row.get("kind"),
+                params: row.get("params"),
+                state: row.get("state"),
+                priority: row.get("priority"),
+                idempotency_key: row.get("idempotency_key"),
+                run_id: row.get("run_id"),
+                attempt: row.get("attempt"),
+                max_attempts: row.get("max_attempts"),
+                error_class: row.get("error_class"),
+                error_detail: row.get("error_detail"),
+                not_before: row.get("not_before"),
+                created_by: row.get("created_by"),
+                schedule_id: row.get("schedule_id"),
+                resource_class: row.get("resource_class"),
+                trace_context: row.get("trace_context"),
+                structural_fingerprint: row.get("structural_fingerprint"),
+                policy_hash: row.get("policy_hash"),
+                image_digest: row.get("image_digest"),
+                clear_number: row.get("clear_number"),
+                owner_epoch: row.get("owner_epoch"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+                started_at: row.get("started_at"),
+                finished_at: row.get("finished_at"),
+            })
+            .collect())
+    }
+
     /// A dataset's most recent succeeded run — or, given `run_id`, that run only if it is one — with the lake snapshot its `finish` task published (#1232). What a scheduled or hand-started result delivery (#1607) resolves to: the control plane cannot open a lake, so the snapshot holding a run's results is read from the run's own durable output.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
     pub struct LatestSucceededRunRow {

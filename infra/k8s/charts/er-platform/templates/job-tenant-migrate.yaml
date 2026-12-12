@@ -1,11 +1,9 @@
 # The deploy's tenant sweep: after the new web-api pod is up, reconcile every
-# active tenant's lake to the catalog this release carries, and report per
-# tenant. `er-server migrate-tenants` enqueues one `lake_migrate` job per
-# active org (the dispatcher in the web-api pod runs them, under the queue's
-# one-active-job-per-org rule, which is the lake's writer lock), waits for them,
-# prints one line per tenant, and exits non-zero if any tenant is `breaking`,
-# `error` or `timeout` — so a tenant that cannot be reconciled fails the
-# release visibly instead of failing its next run quietly.
+# active dataset's lake to the catalog this release carries, and report per
+# dataset. `er-server migrate-tenants` enqueues low-priority, idempotent
+# `lake_migrate` jobs, waits for them, and exits non-zero only for `breaking`
+# or `error`. A dataset still busy at the deadline keeps its queued or running
+# job and reports `busy`; its own job start and the daily sweep reconcile it.
 #
 # POST-upgrade, not pre-: the lake DDL comes from the NEW image's catalog, and
 # every auto-applied change is additive, so old and new code both tolerate

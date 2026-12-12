@@ -120,6 +120,32 @@ def check_frozen_deployments(problems: list[str]) -> None:
             problems.append("a frozen Deployment was accepted for the wrong colour")
 
 
+def check_tenant_migration_hooks(platform: list[dict], problems: list[str]) -> None:
+    jobs = {
+        doc["metadata"]["name"]: doc
+        for doc in platform
+        if doc.get("kind") == "Job"
+    }
+    plan = jobs.get("er-tenant-migrate-plan")
+    if plan is None:
+        problems.append("the pre-upgrade tenant lake plan is missing")
+    else:
+        annotations = plan["metadata"].get("annotations", {})
+        if annotations.get("helm.sh/hook") != "pre-upgrade":
+            problems.append("the tenant lake plan must be a pre-upgrade-only hook")
+        command = plan["spec"]["template"]["spec"]["containers"][0].get("command")
+        if command != ["er-server", "migrate-tenants", "--plan"]:
+            problems.append(f"the tenant lake plan has the wrong command: {command}")
+
+    apply = jobs.get("er-tenant-migrate")
+    if apply is None:
+        problems.append("the post-upgrade tenant lake apply is missing")
+    else:
+        annotations = apply["metadata"].get("annotations", {})
+        if annotations.get("helm.sh/hook") != "post-install,post-upgrade":
+            problems.append("the tenant lake apply must remain a post-install/post-upgrade hook")
+
+
 def pod_templates(docs: list[dict]) -> list[tuple[str, dict]]:
     """(name, labels) for every pod template in the render.
 
@@ -222,6 +248,8 @@ def main() -> int:
         return 2
 
     problems: list[str] = []
+
+    check_tenant_migration_hooks(platform, problems)
 
     # (1) every Service selector resolves to a pod
     for svc in services:

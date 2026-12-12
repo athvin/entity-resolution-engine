@@ -12,16 +12,16 @@
 //!   `reconcile_schema` source of `train`, `lake_maintain`, `profile` and
 //!   `lake_migrate`, and the `init` task of `run_all_*`, `correct` and
 //!   `apply_corrections` (#1288). This runs under the queue's
-//!   one-active-job-per-org rule, which is the writer lock. A breaking
+//!   one-active-job-per-dataset rule, which is the writer lock. A breaking
 //!   difference fails the job with `ERR_SCHEMA_BREAKING` rather than running
 //!   the new engine against an old table.
 //! - **Provisioning** reconciles the new lake before the org is promoted to
 //!   `active`, so a tenant never starts with a lake whose tables the first run
 //!   would have to create.
-//! - **The deploy fans out** ([`enqueue_tenant_migrations`] +
-//!   [`wait_for_tenant_migrations`], the `er-server migrate-tenants`
-//!   subcommand the chart runs as a post-upgrade hook and as a drift CronJob):
-//!   one `lake_migrate` job per active org, then a per-tenant report.
+//! - **The deploy plans and fans out**: [`plan_tenant_migrations`] checks every
+//!   active dataset read-only before upgrade; [`enqueue_tenant_migrations`] and
+//!   [`wait_for_tenant_migrations`] apply through low-priority, idempotent jobs
+//!   after upgrade and in the drift CronJob. Busy datasets defer without failing.
 //!
 //! The control plane caches each lake's position in `tenant_schema_states`
 //! ([`record_tenant_state`]) so the report and the drift check never open a
@@ -105,6 +105,101 @@ pub fn reconcile_lake_env(env: &Value) -> Result<er_entity_diff::Reconciled, Str
     })
 }
 
+/// Plan one lake against this binary's catalog without writing to it.
+/// Stage-owned relations are excluded exactly as they are for `er-entity migrate`.
+///
+/// # Errors
+/// A missing or inaccessible lake, or a schema introspection failure.
+pub fn plan_lake_env(env: &Value) -> Result<er_entity_diff::MigrationPlan, String> {
+    let session = crate::read::open_org_lake(env)?;
+    let catalog = er_entities::catalog::catalog();
+    let stage: std::collections::BTreeSet<String> =
+        er_schema::model::stage_owned().into_iter().collect();
+    let owned = er_entity_diff::catalog_without(&catalog, er_entity_spec::Store::Duckdb, &stage)
+        .map_err(|e| {
+            format!(
+                "building the lake migration catalog: {}",
+                crate::errfmt::chain(&e)
+            )
+        })?;
+    let relations = er_entity_diff::lake_relations(&catalog);
+    let live =
+        er_entity_diff::read_lake_columns(session.connection(), &relations).map_err(|e| {
+            crate::provision::redact_catalog_password(
+                &format!("reading the lake schema: {}", crate::errfmt::chain(&e)),
+                env_str(env, "ER_LAKE_CATALOG").unwrap_or_default(),
+            )
+        })?;
+    Ok(er_entity_diff::plan_migration(
+        &owned,
+        er_entity_spec::Store::Duckdb,
+        &live,
+    ))
+}
+
+fn plan_report(
+    org: String,
+    planned: Result<er_entity_diff::MigrationPlan, String>,
+) -> TenantReport {
+    let (outcome, detail) = match planned {
+        Ok(plan) if !plan.breaking.is_empty() => (
+            "breaking",
+            er_entity_diff::ReconcileError::Breaking(plan.breaking).to_string(),
+        ),
+        Ok(plan) if plan.statements.is_empty() => ("current", "nothing pending".to_string()),
+        Ok(plan) => (
+            "expand",
+            plan.statements
+                .iter()
+                .map(|statement| statement.sql.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Err(error) => ("error", error),
+    };
+    TenantReport {
+        org,
+        job_id: String::new(),
+        outcome: outcome.to_string(),
+        detail,
+    }
+}
+
+/// Plan every active dataset directly, without enqueueing behind its writer.
+///
+/// # Errors
+/// Propagates org/dataset reads; a planning task failure becomes an `error` row.
+pub async fn plan_tenant_migrations(
+    client: &tokio_postgres::Client,
+) -> Result<Vec<TenantReport>, PgError> {
+    let mut report = Vec::new();
+    for org in pg::list_orgs(client).await? {
+        if org.state != "active" {
+            continue;
+        }
+        let datasets = pg::list_datasets(client, &org.id).await?;
+        let has_datasets = !datasets.is_empty();
+        let mut targets = Vec::new();
+        for dataset in datasets {
+            if dataset.state == "active" {
+                targets.push((format!("{}/{}", org.name, dataset.name), dataset.lake_env()));
+            }
+        }
+        if !has_datasets && let Some(org) = pg::get_org_by_id(client, &org.id).await? {
+            targets.push((org.name.clone(), org.lake_env()));
+        }
+        for (name, env) in targets {
+            let planned = match er_obs::spawn_blocking_in_span(move || plan_lake_env(&env)).await {
+                Ok(planned) => planned,
+                Err(e) => Err(format!("lake planning task: {e}")),
+            };
+            report.push(plan_report(name, planned));
+        }
+    }
+    report.sort_by(|a, b| a.org.cmp(&b.org));
+    Ok(report)
+}
+
 /// The `tenant_schema_states` row a reconciliation outcome maps to:
 /// `(status, catalog_hash, detail)`.
 #[must_use]
@@ -165,28 +260,63 @@ pub async fn record_tenant_state(
 /// no scheduled work is migrated within the deploy rather than at its next run.
 pub const LAKE_MIGRATE_KIND: &str = "lake_migrate";
 
-/// Priority of the sweep's jobs: ahead of scheduled work, which is what makes
-/// "the deploy reconciled every tenant" true within the hook's deadline rather
-/// than after the next nightly run.
-const LAKE_MIGRATE_PRIORITY: i64 = 100;
+/// Customer and scheduled work use priority 0; a deploy sweep must not jump them.
+const LAKE_MIGRATE_PRIORITY: i64 = -1;
 
 /// One line of the tenant report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantReport {
     pub org: String,
+    /// Empty for a read-only plan, which creates no job.
     pub job_id: String,
-    /// `current` | `migrated` | `breaking` | `error` | `timeout`.
+    /// `current` | `migrated` | `expand` | `busy` | `breaking` | `error`.
     pub outcome: String,
     pub detail: String,
 }
 
 impl TenantReport {
-    /// Whether this line is a failure for the deploy (anything but current or
-    /// migrated).
+    /// Whether this line must refuse the release. Busy work remains queued or
+    /// running, and an expand plan is safe to apply after the new pod is up.
     #[must_use]
     pub fn failed(&self) -> bool {
-        !matches!(self.outcome.as_str(), "current" | "migrated")
+        matches!(self.outcome.as_str(), "breaking" | "error")
     }
+}
+
+async fn enqueue_tenant_migration(
+    client: &tokio_postgres::Client,
+    org_id: &str,
+    dataset_id: Option<&str>,
+    family: &str,
+) -> Result<crate::Job, PgError> {
+    let latest = er_entities::job::read::latest_for_idempotency_family(
+        client,
+        org_id,
+        dataset_id,
+        LAKE_MIGRATE_KIND,
+        family,
+    )
+    .await?
+    .into_iter()
+    .next();
+    let key = match latest {
+        Some(job) if matches!(job.state.as_str(), "succeeded" | "failed" | "canceled") => {
+            format!("{family}:after:{}", job.id)
+        }
+        Some(job) => job.idempotency_key.unwrap_or_else(|| family.to_string()),
+        None => family.to_string(),
+    };
+    pg::enqueue(
+        client,
+        org_id,
+        dataset_id,
+        LAKE_MIGRATE_KIND,
+        LAKE_MIGRATE_PRIORITY,
+        Some(&key),
+        None,
+        pg::Provenance::actor("er-server migrate-tenants"),
+    )
+    .await
 }
 
 /// Enqueue one `lake_migrate` job per ACTIVE DATASET of each active org — each
@@ -195,12 +325,16 @@ impl TenantReport {
 /// (every job reconciles first), a provisioning one is reconciled by
 /// provisioning. The report labels rows `org/dataset`.
 ///
+/// A retry returns the active generation. Once that generation is terminal, the
+/// next sweep uses a deterministic successor key so drift detection still runs.
+///
 /// # Errors
 /// Propagates the org/dataset list or enqueue error.
 pub async fn enqueue_tenant_migrations(
     client: &tokio_postgres::Client,
 ) -> Result<Vec<(String, crate::Job)>, PgError> {
     let mut jobs = Vec::new();
+    let catalog_hash = lake_catalog_hash();
     for org in pg::list_orgs(client).await? {
         if org.state != "active" {
             continue;
@@ -210,17 +344,8 @@ pub async fn enqueue_tenant_migrations(
             // An org the convergence sweep has not met yet (created since the
             // last boot) still has an org-level lake position: sweep it as one
             // org-level job, which the dispatcher runs on the org env.
-            let job = pg::enqueue(
-                client,
-                &org.id,
-                None,
-                LAKE_MIGRATE_KIND,
-                LAKE_MIGRATE_PRIORITY,
-                None,
-                None,
-                pg::Provenance::actor("er-server migrate-tenants"),
-            )
-            .await?;
+            let family = format!("lake-migrate:{catalog_hash}:org:{}", org.id);
+            let job = enqueue_tenant_migration(client, &org.id, None, &family).await?;
             jobs.push((org.name, job));
             continue;
         }
@@ -228,28 +353,43 @@ pub async fn enqueue_tenant_migrations(
             if dataset.state != "active" {
                 continue;
             }
-            let job = pg::enqueue(
-                client,
-                &org.id,
-                Some(&dataset.id),
-                LAKE_MIGRATE_KIND,
-                LAKE_MIGRATE_PRIORITY,
-                None,
-                None,
-                pg::Provenance::actor("er-server migrate-tenants"),
-            )
-            .await?;
+            let family = format!("lake-migrate:{catalog_hash}:dataset:{}", dataset.id);
+            let job = enqueue_tenant_migration(client, &org.id, Some(&dataset.id), &family).await?;
             jobs.push((format!("{}/{}", org.name, dataset.name), job));
         }
     }
     Ok(jobs)
 }
 
+fn terminal_outcome(
+    state: &str,
+    error_detail: Option<&str>,
+    position: Option<&(String, Option<String>)>,
+) -> (String, String) {
+    if state == "succeeded" {
+        return match position {
+            Some((status, detail)) => (status.clone(), detail.clone().unwrap_or_default()),
+            None => (
+                "error".to_string(),
+                "job succeeded without a tenant position".to_string(),
+            ),
+        };
+    }
+    let breaking = error_detail.is_some_and(|detail| detail.starts_with("ERR_SCHEMA_BREAKING"));
+    let detail = error_detail
+        .map(str::to_owned)
+        .or_else(|| position.and_then(|(_, detail)| detail.clone()))
+        .unwrap_or_else(|| format!("job {state}"));
+    (
+        if breaking { "breaking" } else { "error" }.to_string(),
+        detail,
+    )
+}
+
 /// Wait for the sweep's jobs to reach a terminal state (the dispatcher runs
 /// them; this only watches), then read each tenant's recorded position. A job
-/// still running at the deadline reports `timeout`; it keeps running, and the
-/// next event on that tenant (its own job start, the next sweep) finishes the
-/// work.
+/// still queued or running at the deadline reports `busy` without failing the
+/// release; it remains live, and the next event on that tenant finishes the work.
 ///
 /// # Errors
 /// Propagates a job or state read error.
@@ -290,24 +430,8 @@ pub async fn wait_for_tenant_migrations(
         .into_iter()
         .map(|(org, job)| {
             let key = job.dataset_id.clone().unwrap_or_else(|| job.org_id.clone());
-            let (outcome, detail) = match positions.get(&key) {
-                Some((status, detail)) if job.state == "succeeded" => {
-                    (status.clone(), detail.clone().unwrap_or_default())
-                }
-                Some((status, detail)) => (
-                    status.clone(),
-                    detail
-                        .clone()
-                        .or_else(|| job.error_detail.clone())
-                        .unwrap_or_default(),
-                ),
-                None => (
-                    "error".to_string(),
-                    job.error_detail
-                        .clone()
-                        .unwrap_or_else(|| format!("job {}", job.state)),
-                ),
-            };
+            let (outcome, detail) =
+                terminal_outcome(&job.state, job.error_detail.as_deref(), positions.get(&key));
             TenantReport {
                 org,
                 job_id: job.id,
@@ -318,8 +442,11 @@ pub async fn wait_for_tenant_migrations(
         .chain(pending.into_iter().map(|(org, job)| TenantReport {
             org,
             job_id: job.id,
-            outcome: "timeout".to_string(),
-            detail: format!("job still {} at the deadline", job.state),
+            outcome: "busy".to_string(),
+            detail: format!(
+                "job still {} at the deadline; reconciliation remains pending",
+                job.state
+            ),
         }))
         .collect();
     report.sort_by(|a, b| a.org.cmp(&b.org));
@@ -369,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn the_report_marks_anything_but_current_or_migrated_as_failed() {
+    fn the_report_fails_only_on_breaking_or_error() {
         let line = |outcome: &str| TenantReport {
             org: "acme".to_string(),
             job_id: "j".to_string(),
@@ -380,10 +507,29 @@ mod tests {
         assert!(!line("migrated").failed());
         assert!(line("breaking").failed());
         assert!(line("error").failed());
-        assert!(line("timeout").failed());
+        assert!(!line("busy").failed());
+        assert!(!line("expand").failed());
         let text = render_report(&[line("migrated")]);
         assert!(text.starts_with("tenant  outcome    detail\n"), "{text:?}");
         assert!(text.contains("acme    migrated"), "{text:?}");
+    }
+
+    #[test]
+    fn terminal_failures_do_not_inherit_a_stale_current_position() {
+        let cached = ("current".to_string(), Some("nothing pending".to_string()));
+        let (outcome, detail) = terminal_outcome("failed", Some("open lake: boom"), Some(&cached));
+        assert_eq!(outcome, "error");
+        assert_eq!(detail, "open lake: boom");
+
+        let (outcome, _) = terminal_outcome("canceled", None, Some(&cached));
+        assert_eq!(outcome, "error");
+
+        let (outcome, _) = terminal_outcome(
+            "failed",
+            Some("ERR_SCHEMA_BREAKING: retyped snapshot_start"),
+            Some(&cached),
+        );
+        assert_eq!(outcome, "breaking");
     }
 
     #[test]
