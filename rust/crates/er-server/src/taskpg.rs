@@ -13,7 +13,9 @@ use er_entities::task_instance::TaskInstance;
 use tokio_postgres::Client;
 use tokio_postgres::error::SqlState;
 
-use er_dag::{ClassRule, Dag, NodeKind};
+use er_dag::{
+    ClassRule, Dag, NodeKind, PersistedNode, ResourceClass, TriggerRule, assemble_persisted,
+};
 
 type PgError = tokio_postgres::Error;
 
@@ -35,6 +37,49 @@ pub fn attempt_id(job_id: &str, task_id: &str, try_number: i64) -> String {
     )
 }
 
+/// Reconstruct the graph accepted by the planning transaction. Later builds
+/// may have a different registry; readiness belongs to these rows alone.
+#[must_use]
+pub fn dag_from_rows(job: &Job, rows: &[TaskInstance]) -> Option<Dag> {
+    let nodes = rows
+        .iter()
+        .filter(|row| row.live == Some(true))
+        .map(|row| {
+            let kind = match row.kind.as_str() {
+                "pod" => NodeKind::Pod,
+                "control" => NodeKind::Control,
+                _ => return None,
+            };
+            let trigger_rule = match row.trigger_rule.as_str() {
+                "all_succeeded" => TriggerRule::AllSucceeded,
+                "all_terminal" => TriggerRule::AllTerminal,
+                "any_failed" => TriggerRule::AnyFailed,
+                _ => return None,
+            };
+            let resource_class = match row.resource_class.as_deref() {
+                Some(class) => Some(ResourceClass::parse(class)?),
+                None => None,
+            };
+            Some(PersistedNode {
+                task_id: row.task_id.clone(),
+                seq: row.seq,
+                kind,
+                trigger_rule,
+                teardown: row.teardown,
+                upstream: serde_json::from_value(row.upstream.clone()).ok()?,
+                resource_class,
+                max_tries: row.max_tries,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    assemble_persisted(
+        job.kind.clone(),
+        job.structural_fingerprint.clone().unwrap_or_default(),
+        job.policy_hash.clone().unwrap_or_default(),
+        nodes,
+    )
+}
+
 /// Planning is one transaction (§4.5): one `plan.sql` row per compiled node
 /// (idempotent — re-planning after a clear inserts nothing for rows that
 /// exist), then `job/update/plan.sql` (`dispatching → running`, `run_id = id`,
@@ -52,7 +97,7 @@ pub async fn plan(
 ) -> Result<Option<Job>, PgError> {
     let tx = client.transaction().await?;
     for (seq, node) in dag.nodes.iter().enumerate() {
-        let id = attempt_id(&job.id, node.task_id, 1);
+        let id = attempt_id(&job.id, &node.task_id, 1);
         let upstream = serde_json::Value::Array(
             node.upstream
                 .iter()
@@ -79,7 +124,7 @@ pub async fn plan(
             &job.org_id,
             job.dataset_id.as_deref(),
             &job.id,
-            node.task_id,
+            &node.task_id,
             i64::try_from(seq).expect("a DAG is at most a few nodes"),
             node.kind.as_str(),
             node.trigger_rule.as_str(),

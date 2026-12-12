@@ -39,7 +39,7 @@ export interface Job {
   resource_class: string | null;
   /** Propagated trace context. */
   trace_context: string | null;
-  /** sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4). */
+  /** sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4). */
   structural_fingerprint: string | null;
   /** sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged. */
   policy_hash: string | null;

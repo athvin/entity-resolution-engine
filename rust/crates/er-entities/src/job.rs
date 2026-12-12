@@ -42,7 +42,7 @@ pub struct Job {
     pub resource_class: Option<String>,
     /// Propagated trace context.
     pub trace_context: Option<String>,
-    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4).
+    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4).
     pub structural_fingerprint: Option<String>,
     /// sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged.
     pub policy_hash: Option<String>,
@@ -102,7 +102,7 @@ pub struct JobWire {
     pub resource_class: Option<String>,
     /// Propagated trace context.
     pub trace_context: Option<String>,
-    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4).
+    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4).
     pub structural_fingerprint: Option<String>,
     /// sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged.
     pub policy_hash: Option<String>,

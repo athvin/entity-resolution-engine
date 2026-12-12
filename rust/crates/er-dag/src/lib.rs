@@ -24,6 +24,7 @@
 
 pub mod assembly;
 pub mod builder;
+pub mod persisted;
 pub mod policy;
 pub mod readiness;
 pub mod resume;
@@ -33,6 +34,7 @@ mod tests;
 
 pub use assembly::{AssemblyError, Dag, Node};
 pub use builder::{DagBuilder, Handle, NodeId, NodeKind};
+pub use persisted::{PersistedNode, assemble_persisted};
 pub use policy::{Backoff, ClassRule, NodePolicy, ResourceClass, TriggerRule};
 pub use readiness::{
     PassAction, SettleVerdict, StateClass, TaskState, Verdict, evaluate, pass, settle,

@@ -21278,7 +21278,7 @@
               "string",
               "null"
             ],
-            "description": "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4)."
+            "description": "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4)."
           },
           "trace_context": {
             "type": [
@@ -25799,7 +25799,7 @@
             "description": "Row updated."
           },
           "upstream": {
-            "description": "Upstream task_ids, a UI projection of the compiled edges."
+            "description": "Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph."
           }
         }
       },

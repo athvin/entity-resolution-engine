@@ -187,8 +187,8 @@ async fn work_order(
         .await
         .unwrap()
         .expect("plannable");
-    let first = dag.nodes[0].task_id;
-    let attempt = taskpg::attempt_id(&job.id, first, 1);
+    let first = dag.nodes[0].task_id.clone();
+    let attempt = taskpg::attempt_id(&job.id, &first, 1);
     er_entities::task_instance::update::mark_scheduled(
         client,
         &json!({"pins": [], "params": {}}),
