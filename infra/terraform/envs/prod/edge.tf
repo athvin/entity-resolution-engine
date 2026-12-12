@@ -275,6 +275,8 @@ resource "aws_lb" "edge" {
   # catch first anyway.
   enable_deletion_protection = true
 
+  idle_timeout = 60
+
   # Reject requests carrying headers the ALB cannot parse, rather than
   # forwarding them for the application to interpret differently than the ALB
   # did. Request-smuggling hygiene; off by default.
@@ -305,9 +307,9 @@ resource "aws_lb_target_group" "web" {
     unhealthy_threshold = 3
   }
 
-  # The pods are `Recreate`-strategy and behind a blue/green cutover, so a long
-  # drain buys nothing; 30s is enough for in-flight requests to finish.
-  deregistration_delay = 30
+  # Matches er-server's delayed SIGTERM: the web container and its upstream
+  # calls drain first, then the API stops accepting new work.
+  deregistration_delay = 45
 
   tags = {
     Name = "er-prod-web"
@@ -330,7 +332,7 @@ resource "aws_lb_target_group" "customer_api" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 30
+  deregistration_delay = 45
 
   health_check {
     path                = "/readyz"
@@ -349,7 +351,7 @@ resource "aws_lb_target_group" "browser" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 30
+  deregistration_delay = 45
 
   health_check {
     path                = "/readyz"

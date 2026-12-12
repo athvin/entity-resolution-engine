@@ -25,6 +25,17 @@
 //! handler cannot be installed, the process keeps the pre-existing behaviour
 //! (die on the default handler), which is strictly no worse than before.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static TERMINATING: AtomicBool = AtomicBool::new(false);
+
+/// Whether SIGTERM has begun the drain. Readiness uses this to stop advertising
+/// the process before its listeners finish their existing requests.
+#[must_use]
+pub fn is_terminating() -> bool {
+    TERMINATING.load(Ordering::SeqCst)
+}
+
 /// Resolve when the process is asked to terminate, and not before.
 ///
 /// Intended as the argument to `axum::serve(..).with_graceful_shutdown(..)`:
@@ -34,6 +45,7 @@ pub async fn on_sigterm() {
     match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
         Ok(mut term) => {
             term.recv().await;
+            TERMINATING.store(true, Ordering::SeqCst);
             tracing::info!("SIGTERM received; draining in-flight requests");
         }
         Err(e) => {
@@ -74,6 +86,7 @@ pub fn sigterm_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
             Ok(mut term) => {
                 term.recv().await;
+                TERMINATING.store(true, Ordering::SeqCst);
                 tracing::info!("SIGTERM received; draining the in-flight job");
                 setter.store(true, Ordering::SeqCst);
             }

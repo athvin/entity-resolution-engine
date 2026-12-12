@@ -39,7 +39,8 @@ ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34e
 RUN chmod 644 /etc/ssl/rds/global-bundle.pem
 ENV NODE_ENV=production \
     PORT=3000 \
-    HOSTNAME=0.0.0.0
+    HOSTNAME=0.0.0.0 \
+    KEEP_ALIVE_TIMEOUT=65000
 WORKDIR /app
 # Standalone output carries server.js plus the traced subset of node_modules;
 # static assets are copied in beside it, where server.js serves them itself.
