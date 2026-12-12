@@ -23,6 +23,15 @@ class StaticAssetContract(unittest.TestCase):
         helper = ROOT / "scripts/ci/images-previous-static.sh"
         self.assertTrue(helper.exists())
         self.assertIn("git merge-base --is-ancestor", helper.read_text())
+        self.assertNotIn("[:100]", helper.read_text())
+
+    def test_weighted_listener_rules_enable_group_stickiness(self):
+        edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()
+        for name in ["api_v1", "browser_assets"]:
+            block = edge.split(f'resource "aws_lb_listener_rule" "{name}"', 1)[1].split("condition", 1)[0]
+            self.assertIn("stickiness", block)
+            self.assertIn("enabled = true", " ".join(block.split()))
+            self.assertIn("duration = 300", " ".join(block.split()))
 
     def test_web_overlap_uses_short_alb_cookie_stickiness(self):
         edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()

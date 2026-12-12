@@ -24,7 +24,7 @@ while IFS=$'\t' read -r tag digest; do
 		exit 0
 	fi
 done < <(aws ecr describe-images --repository-name er-web \
-	--query 'reverse(sort_by(imageDetails[?imageTags],&imagePushedAt))[:100].[imageTags[0],imageDigest]' \
+	--query 'reverse(sort_by(imageDetails[?imageTags],&imagePushedAt))[:].[imageTags[0],imageDigest]' \
 	--output json | jq -r '.[] | @tsv')
 
 printf 'no ancestor web image; building without previous chunks\n'
