@@ -19,6 +19,7 @@ on:
       - "frontend/**"
       - ".github/workflows/images.yml"
       - "scripts/ci/images-detect.sh"
+      - "scripts/ci/images-previous-static.sh"
       # The charts and the namespace provisioning script, because a change to
       # either IS a dev platform release (§14.2) even when no image moved. The
       # image jobs skip in that case and `deploy-dev` reuses the digests already
