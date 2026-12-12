@@ -7411,7 +7411,6 @@ async fn attempt_work_order(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AttemptStart {
     k8s_job_name: String,
     pod_uid: String,
@@ -7485,7 +7484,6 @@ async fn attempt_start(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AttemptHeartbeat {
     pod_uid: String,
     #[serde(default)]
@@ -7582,7 +7580,6 @@ async fn attempt_remote(
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AttemptFinish {
     /// `succeeded | skipped | failed | interrupted` — the terminal-record
     /// states of §6.3 step 7.
