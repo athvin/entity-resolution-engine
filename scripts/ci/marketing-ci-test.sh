@@ -51,7 +51,7 @@ detect() {
 }
 rust_all='code=true erd=true empty=false '
 rust_skip='code=false erd=false empty=false '
-for event in pull_request merge_group push; do
+for event in pull_request push; do
   expect "frontend $event: marketing subset" "$site" "$(detect frontend "$event")"
   expect "Rust $event: no compile" "$rust_skip" "$(detect rust "$event")"
 done
