@@ -53,6 +53,11 @@ pub struct LivePostgres {
     pub columns: std::collections::BTreeMap<String, Vec<LiveColumn>>,
     /// Companions whose required `er_history` trigger exists and is enabled.
     pub history_triggers: std::collections::BTreeSet<String>,
+    /// Names of indexes that exist and are valid.
+    pub valid_indexes: std::collections::BTreeSet<String>,
+    /// Single-column CHECK and FOREIGN KEY constraints as
+    /// `(relation, column, contype)`, matching the baseline's parity rule.
+    pub constraints: std::collections::BTreeSet<(String, String, String)>,
 }
 
 /// How severe a difference is.
@@ -720,6 +725,8 @@ mod tests {
             } else {
                 std::collections::BTreeSet::default()
             },
+            valid_indexes: std::collections::BTreeSet::new(),
+            constraints: std::collections::BTreeSet::new(),
         }
     }
 

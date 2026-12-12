@@ -4,25 +4,13 @@
 //! constraints, and secondary indexes (including partial unique indexes). Rendered
 //! as plain text so the migration files read as the SQL they are.
 
-use er_entity_spec::{Entity, Store};
+use er_entity_spec::{Entity, Index, Store};
 
 use crate::convert::ConvertError;
 
-/// Render the `CREATE TABLE public.<relation>` statement plus its indexes for a
-/// control-plane entity. The result is newline-terminated and ends each statement
-/// with `;`.
-pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
-    if !entity.has_store(Store::Postgres) {
-        return Err(ConvertError::WrongStore {
-            entity: entity.name.clone(),
-            store: Store::Postgres,
-        });
-    }
-
+fn emit_table_base(entity: &Entity) -> String {
     let mut lines: Vec<String> = Vec::new();
     for column in &entity.columns {
-        // A `serial` bigint renders as `bigserial` (identity) in Postgres DDL only;
-        // everywhere else it is a plain bigint.
         let pg_type = if column.serial {
             "bigserial"
         } else {
@@ -51,44 +39,43 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
         }
         lines.push(col);
     }
-    // The primary key is the entity's logical key; the natural key (what makes
-    // two rows the same thing — the upsert identity) renders as UNIQUE.
     lines.push(format!("  PRIMARY KEY ({})", entity.key.join(", ")));
     if !entity.natural_key.is_empty() {
         lines.push(format!("  UNIQUE ({})", entity.natural_key.join(", ")));
     }
-
-    let mut out = format!(
+    format!(
         "CREATE TABLE IF NOT EXISTS public.{} (\n{}\n);\n",
         entity.relation,
         lines.join(",\n")
-    );
+    )
+}
 
-    for index in &entity.indexes {
-        let unique = if index.unique { "UNIQUE " } else { "" };
-        let cols = index.columns.join(", ");
-        let where_clause = index
-            .r#where
-            .as_ref()
-            .map(|w| format!(" WHERE {w}"))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "CREATE {unique}INDEX IF NOT EXISTS {} ON public.{} ({cols}){where_clause};\n",
-            index.name, entity.relation
-        ));
-    }
+/// Render one declared secondary index.
+#[must_use]
+pub fn emit_index_ddl(entity: &Entity, index: &Index) -> String {
+    let unique = if index.unique { "UNIQUE " } else { "" };
+    let cols = index.columns.join(", ");
+    let where_clause = index
+        .r#where
+        .as_ref()
+        .map(|w| format!(" WHERE {w}"))
+        .unwrap_or_default();
+    format!(
+        "CREATE {unique}INDEX IF NOT EXISTS {} ON public.{} ({cols}){where_clause};\n",
+        index.name, entity.relation
+    )
+}
 
-    // Constraint parity (#914). A column added to an existing store by the
-    // reconciler was historically born without the CHECK / REFERENCES the
-    // fresh DDL gives it inline, so a healed store and a fresh one enforced
-    // different rules. Every boot replays this: for each constrained column,
-    // add the constraint if no constraint of that kind covers exactly that
-    // column. NOT VALID enforces new writes without validating historical rows;
-    // the post-retire contract phase owns the separate VALIDATE step. Postgres
-    // auto-names it `<table>_<column>_check` / `_fkey`, exactly as the inline
-    // form does, so the two stores converge by name too. On a store
-    // that does not have the column yet this raises undefined_column, which
-    // ensure_schema defers until the reconciler has added it.
+fn emit_secondary_indexes(entity: &Entity) -> String {
+    entity
+        .indexes
+        .iter()
+        .map(|index| emit_index_ddl(entity, index))
+        .collect()
+}
+
+fn emit_constraint_parity(entity: &Entity) -> String {
+    let mut out = String::new();
     for column in &entity.columns {
         let mut wanted: Vec<(char, String)> = Vec::new();
         if let Some(values) = &column.accepted_values {
@@ -116,12 +103,60 @@ pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
             ));
         }
     }
+    out
+}
 
-    // The history companion + trigger ride in the entity's own DDL entry.
+/// Render the table and constraint portion of a control-plane entity's DDL.
+pub fn emit_postgres_table_ddl(entity: &Entity) -> Result<String, ConvertError> {
+    if !entity.has_store(Store::Postgres) {
+        return Err(ConvertError::WrongStore {
+            entity: entity.name.clone(),
+            store: Store::Postgres,
+        });
+    }
+    let mut out = emit_table_base(entity);
+    out.push_str(&emit_constraint_parity(entity));
+    if let Some(companion) = emit_history_companion_table_ddl(entity) {
+        out.push_str(&companion);
+    }
+    if let Some(trigger) = emit_history_companion_trigger_ddl(entity) {
+        out.push_str(&trigger);
+    }
+    Ok(out)
+}
+
+/// Render only the secondary indexes for a control-plane entity.
+pub fn emit_postgres_indexes(entity: &Entity) -> Result<String, ConvertError> {
+    if !entity.has_store(Store::Postgres) {
+        return Err(ConvertError::WrongStore {
+            entity: entity.name.clone(),
+            store: Store::Postgres,
+        });
+    }
+    let mut out = emit_secondary_indexes(entity);
+    if let Some(indexes) = emit_history_companion_indexes(entity) {
+        out.push_str(&indexes);
+    }
+    Ok(out)
+}
+
+/// Render the `CREATE TABLE public.<relation>` statement plus its indexes for a
+/// control-plane entity. The result is newline-terminated and ends each statement
+/// with `;`.
+pub fn emit_postgres_ddl(entity: &Entity) -> Result<String, ConvertError> {
+    if !entity.has_store(Store::Postgres) {
+        return Err(ConvertError::WrongStore {
+            entity: entity.name.clone(),
+            store: Store::Postgres,
+        });
+    }
+
+    let mut out = emit_table_base(entity);
+    out.push_str(&emit_secondary_indexes(entity));
+    out.push_str(&emit_constraint_parity(entity));
     if let Some(companion) = emit_history_companion_ddl(entity) {
         out.push_str(&companion);
     }
-
     Ok(out)
 }
 
@@ -188,35 +223,56 @@ pub const HISTORY_COMPANION_COLUMNS: [HistoryColumn; 7] = [
     },
 ];
 
+fn emit_history_companion_table_ddl(entity: &Entity) -> Option<String> {
+    if !entity.generate.history {
+        return None;
+    }
+    let relation = &entity.relation;
+    Some(format!(
+        "CREATE TABLE IF NOT EXISTS public.{relation}_history (\n  \
+         history_id bigserial NOT NULL,\n  \
+         row_id text NOT NULL,\n  \
+         op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),\n  \
+         changed_at timestamptz NOT NULL DEFAULT now(),\n  \
+         actor text NOT NULL,\n  \
+         old_row jsonb,\n  \
+         new_row jsonb,\n  \
+         PRIMARY KEY (history_id)\n);\n"
+    ))
+}
+
+fn emit_history_companion_indexes(entity: &Entity) -> Option<String> {
+    if !entity.generate.history {
+        return None;
+    }
+    let relation = &entity.relation;
+    Some(format!(
+        "CREATE INDEX IF NOT EXISTS {relation}_history_row_id ON public.{relation}_history (row_id);\n\
+         CREATE INDEX IF NOT EXISTS {relation}_history_changed_at ON public.{relation}_history (changed_at);\n"
+    ))
+}
+
+fn emit_history_companion_trigger_ddl(entity: &Entity) -> Option<String> {
+    if !entity.generate.history {
+        return None;
+    }
+    let relation = &entity.relation;
+    Some(format!(
+        "CREATE OR REPLACE TRIGGER er_history_{relation}\n  \
+         AFTER INSERT OR UPDATE OR DELETE ON public.{relation}\n  \
+         FOR EACH ROW EXECUTE FUNCTION public.er_history('{relation}_history');\n"
+    ))
+}
+
 /// The history companion + trigger for a `history: true` entity: a generated
 /// jsonb row-image ledger, not an entity. The trigger routes through the one
 /// `public.er_history()` function (the baseline prelude) with the companion
 /// name as its argument. `None` for entities without the flag.
 #[must_use]
 pub fn emit_history_companion_ddl(entity: &Entity) -> Option<String> {
-    if !entity.generate.history {
-        return None;
-    }
-    let mut out = String::new();
-    {
-        let relation = &entity.relation;
-        out.push_str(&format!(
-            "CREATE TABLE IF NOT EXISTS public.{relation}_history (\n  \
-             history_id bigserial NOT NULL,\n  \
-             row_id text NOT NULL,\n  \
-             op text NOT NULL CHECK (op IN ('insert', 'update', 'delete')),\n  \
-             changed_at timestamptz NOT NULL DEFAULT now(),\n  \
-             actor text NOT NULL,\n  \
-             old_row jsonb,\n  \
-             new_row jsonb,\n  \
-             PRIMARY KEY (history_id)\n);\n\
-             CREATE INDEX IF NOT EXISTS {relation}_history_row_id ON public.{relation}_history (row_id);\n\
-             CREATE INDEX IF NOT EXISTS {relation}_history_changed_at ON public.{relation}_history (changed_at);\n\
-             CREATE OR REPLACE TRIGGER er_history_{relation}\n  \
-             AFTER INSERT OR UPDATE OR DELETE ON public.{relation}\n  \
-             FOR EACH ROW EXECUTE FUNCTION public.er_history('{relation}_history');\n"
-        ));
-    }
+    let mut out = emit_history_companion_table_ddl(entity)?;
+    out.push_str(&emit_history_companion_indexes(entity)?);
+    out.push_str(&emit_history_companion_trigger_ddl(entity)?);
     Some(out)
 }
 

@@ -77,9 +77,47 @@ pub async fn read_postgres_schema(
             history_triggers.insert(format!("{relation}_history"));
         }
     }
+    let index_rows = client
+        .query(
+            "SELECT c.relname::text AS name FROM pg_index i \
+             JOIN pg_class c ON c.oid = i.indexrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = 'public' AND i.indisvalid",
+            &[],
+        )
+        .await?;
+    let valid_indexes = index_rows
+        .into_iter()
+        .map(|row| row.get::<_, String>("name"))
+        .collect();
+    let constraint_rows = client
+        .query(
+            "SELECT t.relname::text AS relation, a.attname::text AS column_name, \
+                    c.contype::text AS kind \
+             FROM pg_constraint c \
+             JOIN pg_class t ON t.oid = c.conrelid \
+             JOIN pg_namespace n ON n.oid = t.relnamespace \
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
+             WHERE n.nspname = 'public' AND c.contype IN ('c', 'f') \
+               AND cardinality(c.conkey) = 1",
+            &[],
+        )
+        .await?;
+    let constraints = constraint_rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.get::<_, String>("relation"),
+                row.get::<_, String>("column_name"),
+                row.get::<_, String>("kind"),
+            )
+        })
+        .collect();
     Ok(LivePostgres {
         columns,
         history_triggers,
+        valid_indexes,
+        constraints,
     })
 }
 
