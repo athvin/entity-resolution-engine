@@ -1,15 +1,14 @@
-//! Building the analyser's catalog: one `ff_analysis::RelSchema` per entity per
-//! store, keyed by the store-qualified relation name (`lake.main.golden_records`,
-//! `public.jobs`) so both stores coexist in one `SchemaCatalog`. These are
-//! feather-flow's own types, unchanged, so the planner consumes them untranslated.
+//! Building the analyser's catalog: one `RelSchema` per entity per store, keyed by
+//! the store-qualified relation name (`lake.main.golden_records`, `public.jobs`)
+//! so both stores coexist in one `SchemaCatalog`.
 
 use std::sync::Arc;
 
+use crate::{FloatBitWidth, IntBitWidth};
+use crate::{Nullability, RelSchema, SchemaCatalog, SqlType, TypedColumn};
 use er_entity_spec::{Catalog, ColumnType, Store};
-use ff_analysis::{FloatBitWidth, IntBitWidth};
-use ff_analysis::{Nullability, RelSchema, SchemaCatalog, SqlType, TypedColumn};
 
-/// Map an entity column type onto the feather-flow `SqlType` subset. The eight
+/// Map an entity column type onto the analyser's `SqlType` subset. The eight
 /// entity types land on a fixed subset; the rest of `SqlType` (decimal, uuid,
 /// struct, map) stays available only to intermediate expressions in a statement.
 fn to_sql_type(col_type: ColumnType) -> SqlType {
