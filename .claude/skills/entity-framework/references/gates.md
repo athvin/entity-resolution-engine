@@ -151,8 +151,8 @@ the golden-record and lineage mart assembly (person + account), the
 standardize stg/int_std SQL (person + account), and the merge-plan generator
 (every policy × protect × since combination). A generator change that emits an
 un-plannable shape fails here, not at runtime. New config-driven SQL must add
-its vectors alongside these. (If planning needs a new DuckDB function stub,
-that lives in the pinned `ff-analysis` — bump requires a feather-flow tag.)
+its vectors alongside these. If planning needs a new DuckDB function stub,
+add it in `er-sql-check/src/planner/` and cover it with these tests.
 
 ## Running everything locally
 

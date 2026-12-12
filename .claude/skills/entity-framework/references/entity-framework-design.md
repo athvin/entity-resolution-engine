@@ -18,7 +18,7 @@ The entity framework turns one YAML file per table into everything else that has
 
 The one rule: no schema and no SQL is hand-written outside `entities/` and `functions/`. If a type, a column list, a DDL statement or a query string appears anywhere else in the repo, it was generated, and `er-entity verify` in CI will say so when it is stale.
 
-It is built for this repo only. There is one type vocabulary, two stores, one dialect each, and no plugin surface. Where a general tool would add configuration, this one adds a fixed decision, listed near the end. It is not a transformation tool and not feather-flow: it owns no DAG and materializes nothing. Entities are tables the product reads and writes, and the SQL under analysis is application SQL, not transformations. The background, the research that led here and the build plan are Parts 2 and 3.
+It is built for this repo only. There is one type vocabulary, two stores, one dialect each, and no plugin surface. Where a general tool would add configuration, this one adds a fixed decision, listed near the end. It is not a transformation tool: it owns no DAG and materializes nothing. Entities are tables the product reads and writes, and the SQL under analysis is application SQL, not transformations. The background, the research that led here and the build plan are Parts 2 and 3.
 
 ### The flow
 
@@ -96,7 +96,7 @@ Control entities on `postgres` may also carry `default`, `references`, `accepted
 
 The type set is the eight types `er-schema::model` already permits: `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP`, `JSON`, `LIST(VARCHAR)`. They are the intersection of what DuckLake, Postgres, Arrow, serde and TypeScript all carry without loss. A ninth type is a spec error, not a mapping to add.
 
-Loading produces the catalog: every entity becomes an `ff_analysis::RelSchema` of `TypedColumn` values, each with an `ff_analysis::SqlType` and a `Nullability`, keyed by its store-qualified name (`lake.main.golden_records`, `public.jobs`). These are feather-flow's own types, unchanged, so the analyser consumes the catalog with no translation. The eight entity types map onto a fixed subset of `SqlType`; the rest of `SqlType` (decimal, uuid, struct, map) remains available for intermediate expressions inside a statement and can never be a column.
+Loading produces the catalog: every entity becomes an `er_sql_check::RelSchema` of `TypedColumn` values, each with a `SqlType` and a `Nullability`, keyed by its store-qualified name (`lake.main.golden_records`, `public.jobs`). These are the local planner's types, so the analyser consumes the catalog with no translation. The eight entity types map onto a fixed subset of `SqlType`; the rest of `SqlType` (decimal, uuid, struct, map) remains available for intermediate expressions inside a statement and can never be a column.
 
 The catalog is also what `er-schema` renders DDL from. Its `TableSpec` and `Column` values, which are built by hand today, are built from the catalog instead, so `create_table_sql` keeps working as it is.
 
@@ -289,7 +289,7 @@ A lake read is snapshot-pinned by default (E006). The writer's own in-transactio
 
 **The folders are checked, not just tidy.** A pass (E012) refuses a statement whose kind does not match its folder: `read` holds `SELECT` and `COPY ... TO`; `create` holds `INSERT`, including `INSERT ... ON CONFLICT DO UPDATE` (an upsert is filed by its leading verb), `COPY ... FROM`, and a `MERGE` that inserts; `update` holds `UPDATE` and a `MERGE` that only updates; `delete` holds `DELETE`. E006, the pinned-snapshot rule, applies to the `read` folder of lake entities, which is the read API's surface; `create` and `update` statements are the engine's and run against the job's working state under the writer lock. The generated Rust function is namespaced the same way, `golden_record::read::list_page`, so a call site reads as what it does to which table.
 
-**Functions** use feather-flow's `kind: function` format unchanged. A function of ours has a YAML (name, typed arguments, scalar return type or table columns) and a `.sql` body that the engine deploys as a DuckDB macro at job start. A built-in has the same YAML with `builtin: true` and no body; it exists so the analyser has a typed signature for it, and the YAML is the one place that signature is written. Every function a statement calls must have a YAML (E013); an unknown function is a named error, never a guess. The hard-coded stub set in feather-flow's `datafusion_bridge::functions` is replaced by this folder. The Postgres tree holds built-in stubs only; the control plane defines no SQL functions of its own, and adding one would be a deliberate change with a body file beside its YAML like the DuckDB ones.
+**Functions** use the `kind: function` format. A function of ours has a YAML (name, typed arguments, scalar return type or table columns) and a `.sql` body that the engine deploys as a DuckDB macro at job start. A built-in has the same YAML with `builtin: true` and no body; it exists so the analyser has a typed signature for it, and the YAML is the one place that signature is written. Every function a statement calls must have a YAML (E013); an unknown function is a named error, never a guess. The hard-coded stub set in the local planner's `datafusion_bridge::functions` is replaced by this folder. The Postgres tree holds built-in stubs only; the control plane defines no SQL functions of its own, and adding one would be a deliberate change with a body file beside its YAML like the DuckDB ones.
 
 **Built-in stubs are proven against the database.** A stub can lie, so the oracle covers them: for each built-in YAML, CI asks the real engine for the function's return type with the declared argument types (DuckDB through `typeof()` on a literal call, Postgres through `pg_proc` and `pg_get_function_result`) and fails on a mismatch. Variadic and overloaded built-ins declare each overload the application uses as a separate signature in the same YAML.
 
@@ -301,9 +301,9 @@ Every statement the product runs is a file under its entity's `create`, `read`, 
 
 **Rewrite.** A `sqlparser` visitor handles what DataFusion cannot plan, and there is more of it than the lake alone would suggest. DuckLake's `AT (VERSION => $snapshot)` clause is removed and recorded as the statement's required snapshot parameter; every pin in one statement must name that same parameter, and pin-shaped text inside literals, quoted identifiers or comments is not a clause. A `MERGE INTO` is split: its source query goes on to planning, and its target assignments are checked by column name and type against the entity directly. On the control store, `RETURNING` is removed and its output schema is taken from the entity's columns; `ON CONFLICT ... DO NOTHING` and `DO UPDATE SET` are removed after their assignment lists are checked like an update's; `FOR UPDATE`, `SKIP LOCKED` and `NOWAIT` are removed as having no effect on the plan's schema; `::jsonb` and `::text` casts stay, since DataFusion plans casts. Named parameters become positional placeholders carrying their declared types through a SQL-aware scan that leaves literals, quoted identifiers and comments unchanged. A statement that still does not plan after the rewrite is declared `partial` in its yaml. Partial means the PLANNER is skipped, not the parser: every partial statement still gets the full AST passes — E004, E005, E010, E011 and E012 — and an unparseable partial statement fails E001. Parameters are typed from the yaml alone (E002 by a SQL-aware text scan), and the oracle below supplies the output schema. Partial mode is the exception the yaml makes visible, not a silent fallback.
 
-**Plan.** `datafusion_sql::planner::SqlToRel` plans the statement with the store's dialect (`DuckDbDialect` or `PostgreSqlDialect`) and a `ContextProvider` over the catalog restricted to that store. This is feather-flow's `FeatherFlowProvider` with a store-qualified lookup. Tables resolve to the catalog's `RelSchema`; our DuckDB macros resolve through `UserFunctionStub` and `UserTableFunctionStub` from their `kind: function` files; built-ins resolve through the typed stubs declared under `functions/*/builtin`, one yaml per built-in the application SQL uses. A function with no yaml is a named error, never a guess. The result is a `datafusion_expr::LogicalPlan`: a projection for reads, `Dml` for insert, update and delete, `Copy` for exports. Parameter types come from DataFusion's placeholder inference and are checked against the yaml.
+**Plan.** `datafusion_sql::planner::SqlToRel` plans the statement with the store's dialect (`DuckDbDialect` or `PostgreSqlDialect`) and a `ContextProvider` over the catalog restricted to that store. This is the local `SqlProvider` with a store-qualified lookup. Tables resolve to the catalog's `RelSchema`; functions resolve through the local `FunctionRegistry` and typed stubs declared from their `kind: function` files. A function with no yaml is a named error, never a guess. The result is a `datafusion_expr::LogicalPlan`: a projection for reads, `Dml` for insert, update and delete, `Copy` for exports. Parameter types come from DataFusion's placeholder inference and are checked against the yaml.
 
-**Pass.** feather-flow's `PlanPassManager` runs its existing per-plan passes (type inference, nullability through joins, join keys) plus the entity passes, each a `PlanPass` with a code and a severity:
+**Pass.** `er-sql-check` runs its E0xx statement passes over the plan and AST, producing diagnostics with stable codes and severities:
 
 | Code | Statements | Check |
 |---|---|---|
@@ -438,11 +438,9 @@ Everything the framework leans on already exists. The table is the full list of 
 
 | Type | Crate | Used for |
 |---|---|---|
-| `SchemaCatalog`, `RelSchema`, `TypedColumn`, `SqlType`, `Nullability`, `ColumnProvenance` | `ff-analysis` (feather-flow) | the catalog's in-memory form; one `RelSchema` per entity and per live table read by the differ |
-| `FeatherFlowProvider`, `FunctionRegistry`, `UserFunctionStub`, `UserTableFunctionStub` | `ff-analysis` | table and function resolution during planning; the engine's DuckDB macros declared as `kind: function` |
-| `sql_to_plan`, `PlanPass`, `DagPlanPass`, `PlanPassManager`, `Diagnostic`, `DiagnosticCode`, `Severity`, `SeverityOverrides` | `ff-analysis` | the plan step, the pass framework, and the diagnostics the CLI prints |
-| `ColumnLineageEdge`, `extract_plan_column_lineage` | `ff-analysis` | the differ's impact report naming statements that touch a column |
-| `SqlToRel`, `ContextProvider`, `DFParserBuilder` | `datafusion-sql` | planning a statement against the catalog with the store's dialect |
+| `SchemaCatalog`, `RelSchema`, `TypedColumn`, `SqlType`, `Nullability`, `ColumnProvenance` | `er-sql-check` | the catalog's in-memory form; one `RelSchema` per entity and per live table read by the differ |
+| `SqlProvider`, `FunctionRegistry`, `UserFunctionStub` | `er-sql-check` | table and function resolution during planning; the engine's DuckDB macros declared as `kind: function` |
+| `SqlToRel`, `ContextProvider`, `TableReference` | `datafusion-sql` | planning a statement against the catalog with the store's dialect |
 | `LogicalPlan`, `DmlStatement`, `CopyTo`, `Expr::Placeholder` | `datafusion-expr` | the planned statement, DML coverage checks, parameter typing |
 | `DuckDbDialect`, `PostgreSqlDialect`, `Statement`, `Visitor` | `sqlparser` | the rewrite step and dialect selection |
 | `Schema`, `Field`, `DataType`, `RecordBatch`, `ipc::writer::StreamWriter` | `arrow` | `arrow_schema()` on every entity, the read-path assertion, the IPC stream to the BFF |
@@ -456,7 +454,7 @@ Everything the framework leans on already exists. The table is the full list of 
 | `tableFromIPC`, `tableToIPC`, `Table`, `Schema` | `apache-arrow` (npm) | decoding the data lane in the browser, checking the in-band schema in the generated reader, encoding it in the mock server |
 | `paths` | `openapi-typescript` (npm) | the generated operation and response types; no runtime fetch client is installed |
 
-The generator itself introduces two new types: `Entity` and `Catalog` in `er-entity-spec`, which are the parsed YAML and the validated set of entities, and which convert into the `ff-analysis` and `er-schema` types above. Nothing else in the framework defines a schema type of its own.
+The generator itself introduces two new types: `Entity` and `Catalog` in `er-entity-spec`, which are the parsed YAML and the validated set of entities, and which convert into the local planner and `er-schema` types above. Nothing else in the framework defines a schema type of its own.
 
 ### Fixed decisions
 
@@ -475,7 +473,7 @@ These are not configurable. Each one is a place a general tool would offer an op
 - **Parameters are declared in the statement's yaml** and typed from the entity vocabulary; the analyser checks the declared type against DataFusion's inferred placeholder type.
 - **`i64` is `number` in TypeScript,** converted by the generated reader with a range check. No lake or control column reaches 2^53; if one ever does, that column alone maps to `bigint`.
 - **The web schema uses its committed Drizzle history.** `er-entity gen` bundles the journal and the SQL in the Rust build context. `er-server migrate-web` applies missing entries using the same PostgreSQL journal and hashes as the previous release. `entities/erweb/` describes the columns used by Rust. The generator checks the projection against the Drizzle snapshot and emits typed query functions. The main entity catalog feeds control-plane schema reconciliation.
-- **feather-flow is a dependency, not a fork.** `ff-analysis` is pinned to a tag; the two changes it needs (a store-qualified catalog key and a pre-parsed-statement entry point) go upstream. Arrow versions are aligned between the two repos before the analyser lands.
+- **The SQL planner is owned in `er-sql-check`.** The used `ff-analysis` planner surface was imported at `er-entity-v0.1.5` (`2a643bc55528`) and is maintained locally. DataFusion upgrades and DuckDB stubs land directly in this repository; the analyser-side Arrow major remains separate from the DuckDB-side major because no Arrow values cross that boundary.
 - **Reconciliation is declarative, additive-only, forward-only, and applied by the release, not by hand.** The desired state is the catalog compiled into the binary; the plan is computed at every apply point and may only create a relation or add a nullable column; everything else is `ERR_SCHEMA_BREAKING`. The control store reconciles through an additive-only pre-upgrade hook; every lake job reconciles its lake first under the queue's one-active-job-per-dataset rule; the deploy plans before upgrade, then sweeps every active dataset and reports per dataset.
 - **Every applied statement is ledgered, in the store it changed.** `schema_migrations` in `public` and in every lake, keyed by the catalog hash. There is no migration file to review, because the YAML diff and the generated DDL diff are the review; the ledger is the history.
 - **A store ahead of the binary is served, never trimmed.** An undeclared live column is reported and left alone, which is what makes an image rollback across an additive change safe.
@@ -653,34 +651,36 @@ Researched 2026-10-22, when the per-tenant fan-out stopped being hypothetical. T
 
 **What was not.** Migration files. With an additive-only planner computing its plan live against a store that records its own position, the files would have added a generator mode, a checksum file, a replay check in `verify` and a merge-conflict shape, and bought a reviewable artifact the YAML diff and the generated DDL files already are. The decision to build rather than adopt stands on DuckDB alone; the decision to stay declarative stands on the planner's refusal to do anything but add.
 
-### What feather-flow already provides
+### Planner provenance
 
-feather-flow's `ff-analysis` crate (6,800 lines, DataFusion 52, arrow 57, sqlparser 0.61) already plans SQL against YAML-declared schemas without a database and runs typed passes over the logical plan. Read from [athvin/feather-flow](https://github.com/athvin/feather-flow) on 2026-10-16.
+The planner began as a selective import from
+[athvin/feather-flow](https://github.com/athvin/feather-flow)'s MIT-licensed
+`ff-analysis` crate at `er-entity-v0.1.5` / `2a643bc55528`. Its current home is
+`er-sql-check/src/planner/`; the import is history, not an external dependency.
 
-| Piece | Where | What it does today | What the framework needs from it |
-|---|---|---|---|
-| Schema catalog | `schema.rs`: `SchemaCatalog`, `RelSchema`, `TypedColumn` with `SqlType`, `Nullability`, `ColumnProvenance` | one flat namespace of tables from model, source and seed YAML | two namespaces keyed by store-qualified name, built from entity YAML |
-| Type vocabulary | `types.rs`: `SqlType` with integers by width, decimal, string, date, time, timestamp, interval, binary, JSON, UUID, array, struct, map | DuckDB's full surface | the entity vocabulary is a fixed subset; the rest stays available to intermediate expressions |
-| Planner | `datafusion_bridge/planner.rs`: `DFParserBuilder` with `DuckDbDialect`, `SqlToRel::statement_to_plan` on the first statement | SELECT bodies of models | one dialect per store, DML, `MERGE`, `COPY TO`, the `AT (VERSION)` rewrite, placeholders |
-| Context provider | `provider.rs`: `FeatherFlowProvider` implementing `ContextProvider` | tables from the catalog, scalar and table function stubs, 15 DuckDB built-in stubs | the same, plus the built-ins the application SQL uses, and Postgres built-ins and jsonb operators |
-| Function stubs | `UserFunctionStub`, `UserTableFunctionStub` from `kind: function` YAML | typed interfaces for DuckDB macros | reused as is for the engine's macros |
-| Propagation | `propagation.rs`: `propagate_schemas` over the model DAG | cross-model consistency | not needed: entities have no DAG; the per-statement mismatch check is reused for "this query's output equals this entity" |
-| Passes | `pass/`: `PlanPass`, `DagPlanPass`, `PlanPassManager`, codes A002 to A052, SA01, SA02, AE003 to AE008, severity overrides | type inference, nullability from joins, join keys, unused columns, description drift | per-statement passes reused; the E0xx entity passes added |
-| Lineage | `lineage.rs`: column-level edges from the plan | documentation and drift | the differ's impact report |
+| Imported piece | Current role |
+|---|---|
+| `types.rs` and `schema.rs` | SQL type vocabulary and store-qualified entity catalog |
+| `datafusion_bridge/planner.rs` | planning a pre-parsed statement after the rewrite step |
+| `datafusion_bridge/provider.rs` | relation lookup and DuckDB expression/function resolution |
+| `datafusion_bridge/functions.rs` | scalar, aggregate, and window stubs for the engine's SQL |
+| SQL-to-Arrow conversion | constructing DataFusion's planning schemas |
 
-Two changes go upstream rather than being forked: a store-qualified catalog key, and a `plan_statement` entry point that accepts a pre-parsed statement so the rewrite step can hand it one. Both are small and benefit feather-flow's own `source` nodes. The arrow version pin (57 there, 58 here through the `duckdb` crate) is aligned at the same time; if an upgrade blocks, schemas cross the one boundary as IPC bytes.
+Feather Flow's project model, DAG, schema propagation, generic pass framework,
+and lineage extraction were not imported. The entity framework has no DAG;
+`er-sql-check` owns its E0xx statement passes and diagnostics directly.
 
 ## Part 3: Build plan and risks
 
 ### Crate layout and CLI
 
-Four crates in this repo's workspace, one generated crate, one dependency on feather-flow, and one binary.
+Four crates in this repo's workspace, one generated crate, and one binary. `er-sql-check` also owns the SQL planner.
 
 | Crate | Depends on | Owns | Replaces |
 |---|---|---|---|
 | `er-entity-spec` | `serde_yaml` only | the YAML model, the closed type vocabulary, the `generate` block, validation (store rules, required descriptions, key columns exist, wire implies languages), the `Catalog` type | the hand-built `TableSpec` values in `er-schema::model`; `er-schema` keeps its DDL renderer and gains a `from_catalog` constructor |
 | `er-entity-gen` | `er-entity-spec`, `er-schema`, `arrow` | emitters: Rust module, DuckLake DDL via `er-schema`, Postgres DDL, Arrow schema, TypeScript binding via ts-rs's export, TypeScript reader | hand-written types everywhere |
-| `er-sql-check` | `er-entity-spec`, `ff-analysis` (git dependency on feather-flow, pinned to a tag), `datafusion-sql`, `sqlparser` | the statement and function yaml loaders, the rewrite step, the two-store provider, the E0xx passes, partial mode, the query emitter, the oracle test harness including built-in stub proofs, the config-publish hook | `query_strings`, `json_rows`, `job_from_row`, the SQL string constants in `read.rs` and `pg.rs` |
+| `er-sql-check` | `er-entity-spec`, `er-schema`, `datafusion-*`, analyser-side `arrow` | the local SQL planner, statement and function yaml loaders, rewrite step, two-store provider, E0xx passes, partial mode, query emitter, oracle test harness including built-in stub proofs, and config-publish hook | `query_strings`, `json_rows`, `job_from_row`, the SQL string constants in `read.rs` and `pg.rs` |
 | `er-entity-diff` | `er-entity-spec`, `er-entity-gen`, `er-entities`, `er-schema`, `tokio-postgres`, `duckdb` | actual-state readers, the plan and its three severities, the catalog hash, the reconciler for both stores with its ledger writes, the lake attach helper the CLI uses | the baseline-only `ensure_schema`, the lake's implicit `CREATE TABLE IF NOT EXISTS` at stage time |
 | `er-entities` (generated) | `serde`, `ts-rs`, `utoipa`, `arrow`, `duckdb`, `tokio-postgres`, `er-entity-spec` | the committed output: one module per entity, the queries modules, the baseline, the compiled-in catalog | the hand-written structs and queries |
 
@@ -708,7 +708,7 @@ flowchart TD
   G3{"gate: pg_e2e and pg_http green on generated queries; job_from_row deleted; integer columns widened"}
   P4["4. Differ, migrations and the release flow<br/>actual-state readers; init container replaces ensure_schema; lake jobs migrate first; cursor rule; image labels"]
   G4{"gate: empty diff on CI databases; a deliberate column drop is refused with its impact list; rollback refused across breaking"}
-  P5["5. Harness and the edge<br/>typed Arrow-emitting mock, API gate, config-publish analysis, MERGE and COPY TO, upstream ff-analysis changes"]
+  P5["5. Harness and the edge<br/>typed Arrow-emitting mock, API gate, config-publish analysis, MERGE and COPY TO, local planner coverage"]
   P1 --> G1 --> P2 --> G2 --> P3 --> G3 --> P4 --> G4 --> P5
 ```
 
@@ -737,18 +737,17 @@ Each phase deletes the hand-written code it replaces before its gate counts as p
 | DataFusion's types disagree with DuckDB's or Postgres's for some expression | DataFusion is its own engine; `\|\|` on nullable varchars, `ILIKE`, date arithmetic and JSON functions each have their own coercion rules | the oracle runs every statement's `DESCRIBE` or `prepare` against the real database in CI; a disagreement is fixed in a stub or the type map, never in a query |
 | The control-plane SQL needs clauses DataFusion cannot plan | `ON CONFLICT`, `RETURNING`, `FOR UPDATE SKIP LOCKED`, jsonb operators are all in `pg.rs` today | the rewrite step strips what has no effect on the plan's schema, checks what does by name and type, and partial mode plus the oracle covers the rest, visibly |
 | `AT (VERSION => n)` and `MERGE INTO` are outside DataFusion's planner | DuckLake syntax; DuckDB 1.3 MERGE | the rewrite step is a sqlparser visitor, small and unit-tested; MERGE is checked by name and type rather than fully planned |
-| arrow version split between feather-flow (57) and this repo (58 via `duckdb`) | `Schema` types across arrow majors do not unify | align pins before phase 2; fall back to IPC bytes at the one boundary if an upgrade blocks |
+| Arrow version split between the local analyser and the `duckdb`-linked workspace | `Schema` types across Arrow majors do not unify | keep the analyser's type vocabulary separate and compare database types by name; no Arrow values cross the boundary |
 | The eight-type vocabulary is too small for a future control-plane need | Postgres has uuid, decimal and enums; `er-schema` has refused them so far | keep the vocabulary closed; adding a ninth type is a deliberate change to the type map in all emitters and a new oracle case |
 | Generated code churn in review | every entity change regenerates Rust, DDL, bindings and readers | generated files live in their own directory, are formatted deterministically, and reviewers read the YAML diff first |
 | Scope creep toward an ORM | typed query functions are one step from a query builder | the rule: no SQL is built at runtime in `er-server`; every statement is a file the analyser planned |
-| Depending on a second repo's crate | `ff-analysis` is maintained by the same person but versioned separately | pin to a tag; upstream the two small changes so no fork is carried |
 | A tenant's lake stays behind for a long time | a multi-hour run holds its lake past the deploy sweep's deadline | the sweep reports `busy` and lets the release continue; that run's own start reconciled the lake under the new image, the queued migration remains, and the daily drift sweep catches anything left |
 | Breaking lake changes still require a rebuild per tenant | DuckLake allows only widening type promotions, and the eight-type rule has none | the reconciler refuses with the relation and column named, the job fails before any stage runs, and the per-tenant report says which tenants need the rebuild |
 
 ### Open questions
 
 - [x] Parameter syntax: decided. Parameters are declared in the statement's yaml beside the `.sql`, typed from the entity vocabulary; `$name` in the SQL.
-- [x] Function declarations: decided. `functions/<store>/` holds one yaml per function in feather-flow's `kind: function` format, ours with a `.sql` body, built-ins as stubs under `builtin/`, proven against the database by the oracle.
+- [x] Function declarations: decided. `functions/<store>/` holds one yaml per function in the `kind: function` format, ours with a `.sql` body, built-ins as stubs under `builtin/`, proven against the database by the oracle.
 - [ ] Does the analyser plan the engine's fixed stage SQL in `dedupe-core/src/sql` in phase 2, or only the read API's? The engine SQL is where `MERGE INTO` lives; planning it early finds the missing stubs first.
 - [x] Migration history: decided and built — one `schema_migrations` ledger per store, declarative reconciliation rather than migration files (Schema reconciliation, Upgrades). The separate web schema hook runs the Rust migrator and preserves the existing Drizzle journal for rollback.
 - [ ] `er-entities` as a separate crate versus generating into `er-schema`; a separate crate keeps `er-schema` dependency-free, which `er-config` and `er-golden` rely on.
@@ -760,5 +759,5 @@ Each phase deletes the hand-written code it replaces before its gate counts as p
 ### Sources
 
 - This repo: `rust/crates/er-schema/src/{columns,model}.rs`; `rust/crates/er-server/src/{read,pg,lib}.rs`; `rust/crates/dedupe-core/src/session/mod.rs` and `src/sql`; `frontend/scripts/gen-api-types.mjs`; `frontend/src/lib/bff/proxy.ts`; `frontend/src/lib/query/hooks.ts`; `frontend/src/lib/db/schema.ts`; `frontend/tests/mock-erserver/server.mjs`; `frontend/playwright.e2e.config.ts`; `.github/workflows/{rust,frontend,images}.yml`; `infra/k8s/charts/er-platform/templates/{deployment-web-api,job-db-migrate}.yaml`; `rust/Cargo.lock` (`arrow` 58.4.0 through `duckdb` 1.10505.0, `axum` 0.8.9).
-- feather-flow: `HOW_FEATHERFLOW_WORKS.md`, `docs/static-analysis.md`, `crates/ff-analysis/src/{lib,schema,types}.rs`, `datafusion_bridge/{planner,provider,propagation}.rs`, workspace `Cargo.toml` pins.
+- Historical planner import: feather-flow's `HOW_FEATHERFLOW_WORKS.md`, `docs/static-analysis.md`, and `crates/ff-analysis/src/` at the provenance revision above.
 - Tool pages are linked inline in Part 2; every version and status claim was checked against crates.io, npm or the project's GitHub on 2026-10-16. Items the research could not verify are marked in their rows.

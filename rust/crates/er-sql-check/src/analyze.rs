@@ -6,15 +6,15 @@
 
 use std::path::PathBuf;
 
-use datafusion_common::arrow::datatypes::DataType;
-use er_entity_spec::{Catalog, ColumnType, Entity, Store};
-use ff_analysis::sqlparser::ast::{
+use crate::sqlparser::ast::{
     Assignment, AssignmentTarget, Expr, Insert, MergeAction, OnConflictAction, OnInsert, Query,
     Select, SelectItem, SetExpr, Statement, TableFactor, Value, Visit, Visitor,
 };
-use ff_analysis::sqlparser::dialect::{Dialect, DuckDbDialect, PostgreSqlDialect};
-use ff_analysis::sqlparser::parser::Parser;
-use ff_analysis::{FeatherFlowProvider, FunctionRegistry};
+use crate::sqlparser::dialect::{Dialect, DuckDbDialect, PostgreSqlDialect};
+use crate::sqlparser::parser::Parser;
+use crate::{FunctionRegistry, SqlProvider};
+use datafusion_common::arrow::datatypes::DataType;
+use er_entity_spec::{Catalog, ColumnType, Entity, Store};
 
 use crate::catalog::build_store_catalog;
 use crate::rewrite::{rewrite_control_parser, rewrite_lake, sql_code_mask};
@@ -59,7 +59,7 @@ pub fn analyze_statement(
     stmt: &LoadedStatement,
     entity: &Entity,
     store: Store,
-    provider: &FeatherFlowProvider,
+    provider: &SqlProvider,
     catalog: &Catalog,
 ) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
@@ -212,7 +212,7 @@ pub fn analyze_statement(
     diags.extend(ast_checks(stmt, entity, catalog, store, &parsed));
 
     // Plan, then the plan-dependent checks.
-    let plan = match ff_analysis::plan_statement(parsed, provider) {
+    let plan = match crate::plan_statement(parsed, provider) {
         Ok(plan) => plan,
         Err(e) => {
             diags.push(Diagnostic::new(
@@ -385,8 +385,8 @@ pub fn analyze_catalog(
     let lake_cat = build_store_catalog(catalog, Store::Duckdb);
     let pg_cat = build_store_catalog(catalog, Store::Postgres);
     let registry = FunctionRegistry::new();
-    let lake_provider = FeatherFlowProvider::new(&lake_cat, &registry);
-    let pg_provider = FeatherFlowProvider::new(&pg_cat, &registry);
+    let lake_provider = SqlProvider::new(&lake_cat, &registry);
+    let pg_provider = SqlProvider::new(&pg_cat, &registry);
 
     let mut diags = Vec::new();
     for stmt in &statements {
@@ -557,7 +557,7 @@ fn merge_identity_checks(
     );
 
     let mut matched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let _ = ff_analysis::sqlparser::ast::visit_expressions(on, |expr: &Expr| {
+    let _ = crate::sqlparser::ast::visit_expressions(on, |expr: &Expr| {
         if let Expr::CompoundIdentifier(parts) = expr
             && parts.len() >= 2
             && parts[parts.len() - 2].value.to_lowercase() == target
@@ -628,7 +628,7 @@ fn reads_checks(
     }
 
     let mut refs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let _ = ff_analysis::sqlparser::ast::visit_relations(parsed, |relation| {
+    let _ = crate::sqlparser::ast::visit_relations(parsed, |relation| {
         refs.insert(relation.to_string().to_lowercase());
         ControlFlow::<()>::Continue(())
     });
@@ -912,7 +912,7 @@ fn accepted_values_comparisons(
     match parsed {
         Statement::Query(query) => comparisons_in_query(query, &mut check),
         Statement::Update { selection, .. }
-        | Statement::Delete(ff_analysis::sqlparser::ast::Delete { selection, .. }) => {
+        | Statement::Delete(crate::sqlparser::ast::Delete { selection, .. }) => {
             if let Some(expr) = selection {
                 comparisons_in_expr(expr, &mut check);
             }
@@ -1083,9 +1083,9 @@ fn placeholder(expr: &Expr) -> Option<String> {
 fn predicate_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
     use std::ops::ControlFlow;
     let mut bound = false;
-    let _ = ff_analysis::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
+    let _ = crate::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
         if let Expr::BinaryOp { left, op, right } = expr
-            && *op == ff_analysis::sqlparser::ast::BinaryOperator::Eq
+            && *op == crate::sqlparser::ast::BinaryOperator::Eq
         {
             let matches = (column_name(left).as_deref() == Some(column)
                 && placeholder(right).as_deref() == Some(param))
@@ -1146,7 +1146,7 @@ fn create_binds_scope(parsed: &Statement, column: &str, param: &str) -> bool {
                 return false;
             }
             let mut uses_param = false;
-            let _ = ff_analysis::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
+            let _ = crate::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
                 if placeholder(expr).as_deref() == Some(param) {
                     uses_param = true;
                 }
@@ -1196,7 +1196,7 @@ fn comparisons_in_set_expr(body: &SetExpr, check: &mut dyn FnMut(&str, &str)) {
 /// Recurse an expression for `<column> =/<> '<literal>'` (either orientation),
 /// reporting through `check`.
 fn comparisons_in_expr(expr: &Expr, check: &mut dyn FnMut(&str, &str)) {
-    use ff_analysis::sqlparser::ast::BinaryOperator;
+    use crate::sqlparser::ast::BinaryOperator;
     if let Expr::BinaryOp { left, op, right } = expr {
         if matches!(op, BinaryOperator::Eq | BinaryOperator::NotEq) {
             let pair = match (column_name(left), string_literal(right)) {
@@ -1433,7 +1433,7 @@ mod tests {
         let entity = cat.by_name("golden_record").unwrap();
         let lake = build_store_catalog(&cat, Store::Duckdb);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&lake, &registry);
+        let provider = SqlProvider::new(&lake, &registry);
         analyze_statement(stmt, entity, Store::Duckdb, &provider, &cat)
     }
 
@@ -1465,7 +1465,7 @@ mod tests {
         let entity = cat.by_name("golden_record").unwrap();
         let lake = build_store_catalog(&cat, Store::Duckdb);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&lake, &registry);
+        let provider = SqlProvider::new(&lake, &registry);
         analyze_statement(stmt, entity, Store::Duckdb, &provider, &cat)
     }
 
@@ -1566,7 +1566,7 @@ mod tests {
         let entity = cat.by_name("org").unwrap();
         let pg = build_store_catalog(&cat, Store::Postgres);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&pg, &registry);
+        let provider = SqlProvider::new(&pg, &registry);
         analyze_statement(stmt, entity, Store::Postgres, &provider, &cat)
     }
 
@@ -1891,7 +1891,7 @@ mod tests {
         let entity = cat.by_name("org").unwrap();
         let pg = build_store_catalog(&cat, Store::Postgres);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&pg, &registry);
+        let provider = SqlProvider::new(&pg, &registry);
         let mut stmt = LoadedStatement {
             entity: "org".to_string(),
             operation: Operation::Read,
@@ -1939,7 +1939,7 @@ mod tests {
         let entity = cat.by_name("org").unwrap();
         let pg = build_store_catalog(&cat, Store::Postgres);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&pg, &registry);
+        let provider = SqlProvider::new(&pg, &registry);
         let stmt = LoadedStatement {
             entity: "org".to_string(),
             operation: Operation::Read,

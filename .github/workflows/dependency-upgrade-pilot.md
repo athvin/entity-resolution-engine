@@ -164,7 +164,7 @@ principles** — they are the source of truth and they are maintained:
 | `.claude/skills/ci-and-supply-chain/references/dependency-bumps.md` | the standing rules: which pins are coupled, why the batch limits are 2 and 5, how to handle an advisory or licence failure |
 | `rust/Cargo.toml`, the comment block above `duckdb` | a numbered checklist for a duckdb bump — five things that must move together, with the 1.5.6 → 2.0.0 move as the worked example |
 | `rust/Cargo.toml`, the comment above `sha2` | why `sha2` and `hmac` move together, and the exact trait-bound error you get if they do not |
-| `rust/crates/er-sql-check/Cargo.toml` | why `datafusion-*` tracks what `ff-analysis` resolves, and why a separate `arrow` major is tolerated *there* specifically |
+| `rust/crates/er-sql-check/Cargo.toml` | why every local `datafusion-*` dependency shares one major, and why a separate `arrow` major is tolerated *there* specifically |
 | `rust/deny.toml` | the advisory ignores, each with a prose justification, and the note on why a dead ignore is worse than none |
 | `.github/dependabot.yml` | the ignore list, and the rule that frames every verdict below |
 
@@ -196,7 +196,7 @@ reader the question was asked.
 |---|---|
 | `arrow`'s major equals the one `duckdb` pulls | `rust/Cargo.toml` — the `duckdb` pin is an `=` pin, so this is exact |
 | `sha2` and `hmac` are on the same `digest` line | `rust/Cargo.toml` |
-| `datafusion-common` / `datafusion-expr` match what `ff-analysis` resolves | `rust/crates/er-sql-check/Cargo.toml`; confirm with `cargo tree` |
+| all `datafusion-*` dependencies in `er-sql-check` share one major | `rust/crates/er-sql-check/Cargo.toml`; confirm with `cargo tree` |
 | `@playwright/test` equals the container image tag | `frontend/package.json` ↔ the `image:` in `.github/workflows/frontend.yml` |
 | the `vite` pnpm `overrides` pin is still coherent | `frontend/package.json` |
 

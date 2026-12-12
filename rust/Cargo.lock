@@ -2701,8 +2701,11 @@ dependencies = [
 name = "er-sql-check"
 version = "0.1.0"
 dependencies = [
+ "arrow 57.3.1",
  "datafusion-common",
  "datafusion-expr",
+ "datafusion-functions-window-common",
+ "datafusion-sql",
  "duckdb",
  "er-config",
  "er-entity-gen",
@@ -2710,12 +2713,12 @@ dependencies = [
  "er-golden",
  "er-schema",
  "er-standardize",
- "ff-analysis",
  "regex",
  "serde",
  "serde_json",
  "serde_norway",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2804,52 +2807,6 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
-
-[[package]]
-name = "ff-analysis"
-version = "0.1.2"
-source = "git+https://github.com/athvin/feather-flow?tag=er-entity-v0.1.5#2a643bc55528a15985e4208404af15bcadf54cda"
-dependencies = [
- "arrow 57.3.1",
- "datafusion-common",
- "datafusion-expr",
- "datafusion-functions-window-common",
- "datafusion-sql",
- "ff-core",
- "ff-sql",
- "log",
- "serde",
- "serde_yaml",
- "sqlparser 0.61.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ff-core"
-version = "0.1.2"
-source = "git+https://github.com/athvin/feather-flow?tag=er-entity-v0.1.5#2a643bc55528a15985e4208404af15bcadf54cda"
-dependencies = [
- "chrono",
- "log",
- "petgraph",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "ff-sql"
-version = "0.1.2"
-source = "git+https://github.com/athvin/feather-flow?tag=er-entity-v0.1.5#2a643bc55528a15985e4208404af15bcadf54cda"
-dependencies = [
- "log",
- "serde",
- "sqlparser 0.61.0",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "filetime"
@@ -5355,19 +5312,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_yaml"
-version = "0.9.34+deprecated"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8b1a1a2ebf674015cc02edccce75287f1a0130d394307b36743c2f5d504b47"
-dependencies = [
- "indexmap",
- "itoa",
- "ryu",
- "serde",
- "unsafe-libyaml",
-]
-
-[[package]]
 name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5546,17 +5490,6 @@ dependencies = [
 
 [[package]]
 name = "sqlparser"
-version = "0.61.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbf5ea8d4d7c808e1af1cbabebca9a2abe603bcefc22294c5b95018d53200cb7"
-dependencies = [
- "log",
- "recursive",
- "sqlparser_derive 0.5.0",
-]
-
-[[package]]
-name = "sqlparser"
 version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92e0d273b4f8ddd14a35ed36862acbc9cc96cec578e36ee1881a9d42e0e0f2c8"
@@ -5571,17 +5504,6 @@ name = "sqlparser_derive"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da5fc6819faabb412da764b99d3b713bb55083c11e7e0c00144d386cd6a1939c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "sqlparser_derive"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6dd45d8fc1c79299bfbb7190e42ccbbdf6a5f52e4a6ad98d92357ea965bd289"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6265,12 +6187,6 @@ name = "unicode-width"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
-
-[[package]]
-name = "unsafe-libyaml"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "unsafe-libyaml-norway"

@@ -151,10 +151,12 @@ Two pins are locked to another crate's choice and cannot be bumped
 independently:
 
 - `arrow` must equal the major the `duckdb` crate pulls.
-- `datafusion` must equal the major `ff-analysis` resolves.
+- Every `datafusion-*` crate in `er-sql-check` must share one major so the local
+  planner and analyser exchange the same `LogicalPlan` and expression types.
 
-A PR that bumps either alone can never go green, and the unblocker is upstream —
-a `duckdb` release for `arrow`, a new `ff-analysis` tag for `datafusion`.
+A PR that bumps either side alone can never go green. The unblocker for the
+DuckDB-side `arrow` is a `duckdb` release; DataFusion upgrades are coordinated
+directly in this repository now that the planner is local.
 `.github/dependabot.yml` excludes both from major updates for exactly this
 reason, each with the compiler error that proved it in a comment, so the bot no
 longer proposes them. (`@playwright/test` is excluded too, for the image-tag
