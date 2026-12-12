@@ -452,6 +452,10 @@ resource "aws_lb_listener_rule" "api_v1" {
         arn    = aws_lb_target_group.customer_api.arn
         weight = var.customer_api_traffic_percent
       }
+      stickiness {
+        enabled  = true
+        duration = 300
+      }
     }
   }
 
@@ -534,6 +538,10 @@ resource "aws_lb_listener_rule" "browser_assets" {
       target_group {
         arn    = aws_lb_target_group.browser.arn
         weight = 100
+      }
+      stickiness {
+        enabled  = true
+        duration = 300
       }
     }
   }
