@@ -56,6 +56,9 @@ pub enum SchemaError {
     /// writes the migration by hand; the next boot verifies the result.
     #[error("the control-plane schema needs a hand-written migration")]
     Reconcile(#[from] er_entity_diff::ReconcileError),
+    /// The concurrent index phase could not acquire its session lock.
+    #[error("acquiring the control-plane index-build lock timed out")]
+    IndexLockTimeout,
     /// A contract fixup — one that removes something an older release still
     /// reads — was reached on a store that has no record of the release which
     /// stopped reading it. Running it would break whatever is still serving
@@ -81,7 +84,8 @@ pub enum SchemaError {
 /// provisions missing tables and the reconciler applies additive columns under
 /// the same advisory lock, recording each statement in
 /// `public.schema_migrations`; a breaking difference stops the boot. Missing
-/// indexes on existing tables are built concurrently outside a transaction.
+/// indexes on existing tables are built concurrently outside a transaction,
+/// serialized by a session-scoped index-build advisory lock.
 ///
 /// # Errors
 /// A DDL / transaction error, or a breaking difference the reconciler refuses.
@@ -97,6 +101,9 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
 }
 
 fn lock_timed_out(error: &SchemaError) -> bool {
+    if matches!(error, SchemaError::IndexLockTimeout) {
+        return true;
+    }
     let (SchemaError::Postgres(error)
     | SchemaError::Reconcile(er_entity_diff::ReconcileError::Postgres(error))) = error
     else {
@@ -244,7 +251,7 @@ async fn ensure_schema_once(client: &mut Client, timeout: &str) -> Result<(), Sc
         );
     }
     if !indexes_current {
-        apply_indexes(client, &existing_relations).await?;
+        apply_indexes(client, &existing_relations, timeout).await?;
     }
     // Data work that needs the reconciler's ADD COLUMNs (backfills) runs after
     // it, and then the convergence ensures (every boot, not semantics-once).
@@ -276,7 +283,59 @@ fn concurrent_index_sql(sql: &str) -> String {
     }
 }
 
+async fn acquire_index_lock(client: &Client, timeout: &str) -> Result<(), SchemaError> {
+    let seconds: f64 = client
+        .query_one(
+            "SELECT EXTRACT(EPOCH FROM $1::text::interval)::float8",
+            &[&timeout],
+        )
+        .await?
+        .get(0);
+    let timeout = std::time::Duration::from_secs_f64(seconds.max(0.0));
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        // A failed TRY ends its implicit transaction immediately. A blocking
+        // pg_advisory_lock wait would retain a virtual transaction and can
+        // deadlock CREATE INDEX CONCURRENTLY through the advisory wait queue.
+        let acquired: bool = client
+            .query_one(
+                "SELECT pg_try_advisory_lock(hashtext('erserver.ensure_schema_indexes'), 0)",
+                &[],
+            )
+            .await?
+            .get(0);
+        if acquired {
+            return Ok(());
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(SchemaError::IndexLockTimeout);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50).min(deadline - now)).await;
+    }
+}
+
 async fn apply_indexes(
+    client: &mut Client,
+    existing_relations: &std::collections::BTreeSet<String>,
+    timeout: &str,
+) -> Result<(), SchemaError> {
+    acquire_index_lock(client, timeout).await?;
+    let applied = apply_indexes_locked(client, existing_relations).await;
+    let unlocked = client
+        .execute(
+            "SELECT pg_advisory_unlock(hashtext('erserver.ensure_schema_indexes'), 0)",
+            &[],
+        )
+        .await;
+    match (applied, unlocked) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error.into()),
+        (Ok(()), Ok(_)) => Ok(()),
+    }
+}
+
+async fn apply_indexes_locked(
     client: &mut Client,
     existing_relations: &std::collections::BTreeSet<String>,
 ) -> Result<(), SchemaError> {

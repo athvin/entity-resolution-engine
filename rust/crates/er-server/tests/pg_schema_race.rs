@@ -1,64 +1,33 @@
-//! Two processes ensuring the control-plane schema at once, against a LIVE
-//! OLDER store (behind `ER_TEST_PG_DSN`).
+//! Concurrent processes ensuring the control-plane schema against a LIVE OLDER
+//! store (behind `ER_TEST_PG_DSN`).
 //!
-//! `ensure_schema` serializes schema mutation because the old drop-then-recreate
-//! index idiom deadlocked without it. For a while one phase did not take the
-//! advisory lock. `ensure_schema` is six
-//! transactions, not one, releasing the xact lock between each:
-//!
-//! | phase | work | advisory lock |
-//! |---|---|---|
-//! | 1 | baseline replay, deferring `undefined_column` statements | yes |
-//! | 2 | `BeforeReconcile` fixups | yes, per fixup |
-//! | 3 | the reconciler's ADD COLUMNs | yes |
-//! | 4 | **the deferred baseline replay — `CREATE [UNIQUE] INDEX`** | **no** |
-//! | 5 | `AfterReconcile` fixups — `0003_per_dataset_locks`, which `DROP INDEX`es | yes |
-//! | 6 | the default-dataset convergence sweep | yes |
-//!
-//! Phase 4 is the `CREATE INDEX` half of exactly the idiom the module doc
-//! names, and it was the one phase running unserialised — so two processes
-//! could execute catalog DDL at the same time, which every other phase makes
-//! impossible. The observed failure, from running this against the unserialised
-//! version:
+//! Transactional DDL takes the `erserver.ensure_schema` transaction-scoped
+//! advisory lock. Existing-table indexes use `CREATE INDEX CONCURRENTLY`, which
+//! cannot run in a transaction, so that phase holds a separate session-scoped
+//! index-build advisory lock and releases it after the builds. Acquisition uses
+//! bounded `pg_try_advisory_lock` polling: a blocking advisory wait retains a
+//! virtual transaction and can deadlock concurrent index creation through the
+//! advisory wait queue. Without index-build serialization, six boots reliably
+//! reproduce a three-way deadlock:
 //!
 //! ```text
 //! ERROR: deadlock detected
-//! DETAIL: Process A waits for ShareRowExclusiveLock on relation R; blocked by process B.
-//!         Process B waits for ShareRowExclusiveLock on relation R; blocked by process A.
+//! DETAIL: Process A waits for ShareUpdateExclusiveLock on relation R; blocked by B.
+//!         Process B waits for ShareLock on virtual transaction V; blocked by C.
+//!         Process C waits for ShareUpdateExclusiveLock on relation R; blocked by A.
 //! ```
 //!
-//! A mutual lock *upgrade*, not the drop-versus-create cycle that phase 4's own
-//! comment ("so the new-named locks exist before the old-named ones are
-//! dropped") might suggest: each process already holds a weaker lock on R from
-//! an earlier statement in its transaction, and both then need
-//! ShareRowExclusiveLock on it. That level comes from the trigger and
-//! foreign-key statements among the deferred set, not from the indexes. The
-//! ordering that comment promises is only guaranteed WITHIN one process, which
-//! is the whole point.
+//! Two concurrent boots are not enough to see it reliably: the transactional
+//! phases serialize them and they reach index creation at different times.
+//! Six boots overlap enough to collide. The real concurrent booters are the
+//! `er-migrate` init container, the API, the standalone dispatcher, and a
+//! hand-run `er-server migrate`.
 //!
-//! **Two concurrent boots are not enough to see it.** Phases 1-3 all take the
-//! lock, so a pair serialises through them and stays naturally offset by the
-//! time either reaches phase 4. Six boots overlap enough to collide, and that
-//! is why this survived as long as it did. Measured on the unserialised
-//! version: six boots failed on round 0 in 3 runs out of 3, while the
-//! serialised version passed 4 runs out of 4.
-//!
-//! The processes that really do this concurrently in a deploy: the `er-migrate`
-//! init container, the API's own boot, the standalone `er-dispatcher`'s boot
-//! (whose comment says "advisory-locked, so it's safe alongside the API's own
-//! ensure_schema"), and a hand-run `er-server migrate`. `Recreate` at one
-//! replica narrows the window; it does not close it, and anything that raises
-//! the number of simultaneous booters widens it again.
-//!
-//! A fresh database cannot reproduce this: there the baseline creates every
-//! table already carrying its full column set, so phase 4 is empty and phase 5
-//! has nothing to drop. The store has to be AGED first, which is why this
+//! A fresh database cannot reproduce this: its indexes are created transactionally
+//! with their new tables. The store has to be AGED first, which is why this
 //! borrows `pg_schema_replay.rs`'s recipe.
 //!
-//! Run with the DSN of a superuser on an admin database — note this is NOT the
-//! `user=er` spelling `pg_schema_replay.rs` and the Makefile print, which does
-//! not match what `frontend/dev/compose.yaml` actually starts (it sets only
-//! `POSTGRES_PASSWORD`, so the role and database are both `postgres`):
+//! Run with the DSN of a superuser on an admin database:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=postgres password=er dbname=postgres' \
 //!     cargo test -p er-server --test main pg_schema_race
 //!
@@ -74,16 +43,14 @@ use crate::common;
 /// on round 0 every time.
 const ROUNDS: usize = 6;
 
-/// Boots per round. **Two is not enough** — see the module header. Phases 1-3
-/// serialise a pair into staying offset, so the collision needs more
-/// simultaneous booters than any single deploy creates today; this is the
-/// number at which it became reliable rather than occasional.
+/// Boots per round. **Two is not enough** — the transactional phases serialize
+/// a pair into staying naturally offset, so the index-build collision needs
+/// more simultaneous booters than any single deploy creates today.
 const BOOTERS: usize = 6;
 
 /// Age the store back to the pre-dataset shape: drop every `dataset_id`, the
-/// `datasets` table, and the fixup ledger, so the next boot has deferred
-/// baseline statements (phase 4) AND an unapplied `0003_per_dataset_locks`
-/// (phase 5) — the two phases whose ordering is the whole question.
+/// `datasets` table, and the fixup ledger. The next boot must rebuild columns,
+/// constraints, and dependent indexes through the phases this test races.
 async fn age(client: &tokio_postgres::Client) -> usize {
     let tables: Vec<String> = client
         .query(
@@ -185,8 +152,8 @@ async fn concurrent_boots_against_an_aged_store_do_not_deadlock() {
     );
     let per_dataset: bool = client
         .query_one(
-            "SELECT EXISTS (SELECT 1 FROM pg_indexes
-             WHERE schemaname = 'public' AND indexname = 'jobs_one_active_per_dataset')",
+            "SELECT COALESCE((SELECT indisvalid FROM pg_index
+             WHERE indexrelid = to_regclass('public.jobs_one_active_per_dataset')), false)",
             &[],
         )
         .await
@@ -194,10 +161,9 @@ async fn concurrent_boots_against_an_aged_store_do_not_deadlock() {
         .get(0);
     assert!(
         per_dataset,
-        "the per-dataset writer lock must exist after concurrent boots — this \
-         index is created by a PHASE 4 statement, so a deadlock victim rolling \
-         that transaction back is how the queue silently loses its \
-         one-active-job-per-dataset guarantee"
+        "the per-dataset writer lock must be valid after concurrent boots — a \
+         failed or invalid concurrent index build is how the queue silently \
+         loses its one-active-job-per-dataset guarantee"
     );
     let legacy: bool = client
         .query_one(
