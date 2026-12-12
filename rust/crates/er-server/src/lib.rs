@@ -1041,7 +1041,8 @@ async fn healthz() -> Json<Value> {
 /// timeout below: dev Aurora sets `min_capacity = 0`, so the first probe after
 /// an idle period times out while the cluster resumes, and at one replica a pod
 /// leaving the Service is a hard 503 at the edge. Thirty seconds of consecutive
-/// failure is the bar, not one.
+/// failure is the bar, not one. SIGTERM is different: the handler short-circuits
+/// to `shutting-down` before touching the store, because no new work should start.
 ///
 /// Anonymous, like `/healthz`: a probe has no credential. It therefore reports
 /// only a boolean, the backing store and a reason class — never a DSN, a host
@@ -1053,6 +1054,17 @@ async fn healthz() -> Json<Value> {
 /// catching: a body whose keys depend on success is a body every consumer has
 /// to branch on.
 async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    if shutdown::is_terminating() {
+        let store = if state.dsn.is_some() {
+            "postgres"
+        } else {
+            "memory"
+        };
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ready": false, "store": store, "reason": "shutting-down" })),
+        );
+    }
     // No DSN configured is the in-memory dev/test backend, which is ready by
     // construction. Reporting "not ready" there would break `make dev`.
     let Some(dsn) = state.dsn.clone() else {
