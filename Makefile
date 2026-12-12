@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := check
-.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt lint doc test check check-e2e entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean
+.PHONY: check-duckfleet-task check-duckfleet-reads check-duckfleet-compat build fmt deps-check lint doc test check check-e2e entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check api-launch-gate-check tf-static-credentials-check frontend frontend-audit frontend-coverage run frontend-dev frontend-e2e frontend-e2e-down frontend-baselines frontend-dev-reset image-api cluster-objects nodepools kind-up kind-down check-kind measure-runner-startup dev-up dev-suspend dev-resume dev-down obs-up clean
 
 # --- Rust backend: the application (engine, CLI, control plane) lives in rust/ ---
 #
@@ -11,6 +11,9 @@ build:
 
 fmt:
 	cd rust && cargo fmt --all --check
+
+deps-check:
+	cd rust && cargo machete --with-metadata
 
 lint:
 	cd rust && cargo clippy --workspace --all-targets -- -D warnings
@@ -127,7 +130,7 @@ tf-static-credentials-check:
 # The fast PR-equivalent backend gate (mirrors rust.yml's lint + test tiers),
 # plus the skill gate — a stale generated reference is the same class of defect
 # as a stale generated entity artifact.
-check: ci-speed-check fmt lint doc entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
+check: ci-speed-check fmt deps-check lint doc entities-check catalog-diff-check skills-check agent-bridge-check scripts-home-check workflow-shell-check piped-grep-q-check pr-contract-check api-launch-gate-check tf-static-credentials-check test
 
 # The gated e2e tiers: the DuckLake + extension pipeline and the Postgres
 # control-plane queue/dispatch. Needs the DuckDB extensions and a local

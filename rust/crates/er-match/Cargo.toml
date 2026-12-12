@@ -17,7 +17,6 @@ path = "tests/main.rs"
 
 [dependencies]
 dedupe-core = { path = "../dedupe-core" }
-thiserror.workspace = true
 
 [dev-dependencies]
 er-config = { path = "../er-config" }

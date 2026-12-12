@@ -21,7 +21,6 @@ autotests = false
 
 [dependencies]
 dedupe-core = { version = "0.1.0", path = "../dedupe-core" }
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]

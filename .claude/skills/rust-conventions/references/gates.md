@@ -14,17 +14,18 @@
 Run from the repo root. It mirrors the `rust` workflow's lint, entities and test
 jobs, so a green `make check` means the three biggest CI jobs should pass.
 
-The step list below is **generated from the `check:` target**, because it has
-grown twice — `doc` and `skills-check` were both added after this reference was
-written, and nothing failed while the prose said otherwise.
+The step list below is **generated from the `check:` target**, because steps
+such as `doc`, `skills-check`, and `deps-check` were added after this reference
+was written, and nothing failed while the prose said otherwise.
 
 <!-- BEGIN GENERATED: rust-gates -->
-**`make check` = ci-speed-check + fmt + lint + doc + entities-check + catalog-diff-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + piped-grep-q-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
+**`make check` = ci-speed-check + fmt + deps-check + lint + doc + entities-check + catalog-diff-check + skills-check + agent-bridge-check + scripts-home-check + workflow-shell-check + piped-grep-q-check + pr-contract-check + api-launch-gate-check + tf-static-credentials-check + test** — the `check:` target's prerequisites, in order.
 
 | Step | Command |
 |---|---|
 | `ci-speed-check` | `python3 -m unittest discover -s scripts/ci -p 'test_ci_*.py'; bash scripts/ci/detect-paths-test.sh; bash scripts/ci/marketing-ci-test.sh; bash scripts/ci/pass-gate-test.sh` |
 | `fmt` | `cd rust && cargo fmt --all --check` |
+| `deps-check` | `cd rust && cargo machete --with-metadata` |
 | `lint` | `cd rust && cargo clippy --workspace --all-targets -- -D warnings` |
 | `doc` | `cd rust && RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items` |
 | `entities-check` | `cd rust && cargo run -q -p er-entity-cli -- verify --root ..` |
