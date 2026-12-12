@@ -132,3 +132,8 @@ executor:
     S: { cpu: "250m", memory: 1Gi, duckdbMemory: 500MB, spill: 2Gi, nodepool: "" }
     M: { cpu: "250m", memory: 1Gi, duckdbMemory: 500MB, spill: 2Gi, nodepool: "" }
     L: { cpu: "250m", memory: 1Gi, duckdbMemory: 500MB, spill: 2Gi, nodepool: "" }
+
+# One active web-api pod preserves the single-node CPU budget calculated above.
+color:
+  blue:
+    replicas: 1

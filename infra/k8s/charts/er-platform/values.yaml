@@ -169,15 +169,10 @@ costRoll:
 # testing what is already in production. That failure looks like success, which
 # is the worst kind, so the shape makes it unrepresentable.
 #
-# DEFAULTS ARE A SINGLE LIVE COLOUR. `blue` at one replica, `green` at zero and
-# pinning no images, so an install that knows nothing about colours — kind, a
-# developer namespace, `make dev-up` — gets exactly the topology it had before,
-# one serving pod, plus a second Deployment scaled to zero. The rendered
-# difference against the previous chart is the Deployment's name and one label.
-#
-# ADOPTING THIS COSTS ONE RESTART. The Deployment is renamed `web-api` ->
-# `web-api-blue`, so the first upgrade after this lands deletes the old object
-# and creates the new one. Every upgrade after that can be a cutover.
+# THE ACTIVE COLOUR RUNS TWO REPLICAS. Rolling updates and its disruption budget
+# keep one available through secret rotation and node drains. `green` starts at
+# zero and deployment stages it at the same replica count. values-kind.yaml
+# retains one active replica for its single-node, two-vCPU capacity budget.
 #
 # CI stages the inactive colour from this chart and freezes the live colour
 # from the installed release. During cutover both manifests are frozen while
@@ -190,7 +185,7 @@ color:
     frozenManifest: ""
     customerApi: false
     browserApp: false
-    replicas: 1
+    replicas: 2
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
     # A digest selects the independently packaged workspace for this colour.
