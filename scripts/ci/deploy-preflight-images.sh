@@ -43,9 +43,10 @@ while :; do
 done
 
 logs="$(kubectl -n "$CI_NAMESPACE" logs "job/$job")"
-digests="$(printf '%s\n' "$logs" "$NEW_API" | awk '/^sha256:/' | sort -u | paste -sd, -)"
+digests="$(printf '%s\n' "$logs" | awk '/^sha256:/' | sort -u | paste -sd, -)"
+check_digests="$(printf '%s\n' "$digests" "$NEW_API" | sort -u | paste -sd, -)"
 printf '%s\n' "$logs" >&2
-for digest in ${digests//,/ }; do
+for digest in ${check_digests//,/ }; do
   aws ecr batch-get-image --repository-name er-api \
     --image-ids "imageDigest=$digest" --region "$AWS_REGION" --output json >/dev/null
   printf 'pullable: %s\n' "$digest" >&2

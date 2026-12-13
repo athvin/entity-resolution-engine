@@ -93,7 +93,7 @@ esac
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout, f"sha256:{old},sha256:{new}")
+            self.assertEqual(result.stdout, f"sha256:{old}")
             commands = log.read_text() + (Path(f"{log}.aws")).read_text()
             self.assertIn("--dry-run=client", commands)
             self.assertNotIn("patch job", commands)
