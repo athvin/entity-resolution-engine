@@ -71,6 +71,16 @@ class CutoverTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.gate.pod_ips('green')
 
+    def test_draining_pods_do_not_block_ready_replacement_ips(self):
+        ready = dict(metadata={}, status=dict(
+            phase='Running', podIP='new',
+            conditions=[dict(type='Ready', status='True')]))
+        draining = dict(metadata=dict(deletionTimestamp='now'), status=dict(
+            phase='Running', podIP='old',
+            conditions=[dict(type='Ready', status='True')]))
+        with patch.object(self.gate, 'kube', return_value={'items': [ready, draining]}):
+            self.assertEqual(self.gate.pod_ips('green'), {'new'})
+
     def test_failed_public_check_restores_old_colour_and_fails_release(self):
         operations = []
         with patch.object(self.gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
