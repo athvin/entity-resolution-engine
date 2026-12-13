@@ -26,7 +26,7 @@ async fn executor(dsn: &str, org_id: &str) -> Executor {
 }
 
 #[tokio::test]
-async fn incompatible_control_graph_fails_closed_and_enqueues_a_fresh_job() {
+async fn control_graph_compatibility_and_resume_follow_planning_identity() {
     let Some(db) = common::fresh_db("control_pin").await else {
         return;
     };
@@ -82,9 +82,9 @@ async fn incompatible_control_graph_fails_closed_and_enqueues_a_fresh_job() {
     assert_eq!(fresh.kind, "apply_approved");
     assert_eq!(fresh.state, "queued");
     assert_eq!(fresh.params, queued.params);
+    resume_creates_a_new_planning_job().await;
 }
 
-#[tokio::test]
 async fn resume_creates_a_new_planning_job() {
     let Some(db) = common::fresh_db("resume_pin").await else {
         return;
