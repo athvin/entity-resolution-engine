@@ -19,6 +19,7 @@ class StaticAssetContract(unittest.TestCase):
     def test_workflow_archives_the_previous_image_and_passes_the_sha(self):
         workflow = (ROOT / ".github/workflows/images.yml").read_text()
         self.assertIn("bash scripts/ci/images-previous-static.sh", workflow)
+        self.assertIn('- "scripts/ci/images-previous-static.sh"', workflow)
         self.assertIn("GIT_SHA=", workflow)
         helper = ROOT / "scripts/ci/images-previous-static.sh"
         self.assertTrue(helper.exists())
