@@ -114,6 +114,7 @@ async fn run_all_full_runs_as_eight_pods_and_reproduces_base_10() {
         template: er_k8s::manifest::REFERENCE_TEMPLATE.to_string(),
         class_templates: std::collections::BTreeMap::default(),
         runner_orgs: std::collections::BTreeSet::new(),
+        digest_templates: Default::default(),
         image_digest: None,
     };
     let mut executor = Executor::connect(&dsn, Arc::clone(&api) as Arc<dyn er_k8s::PodApi>, cfg)

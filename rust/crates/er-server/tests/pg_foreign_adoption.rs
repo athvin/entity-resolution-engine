@@ -45,6 +45,7 @@ async fn a_foreign_fingerprint_is_adopted_and_the_attempt_succeeds() {
         template: er_k8s::manifest::REFERENCE_TEMPLATE.to_string(),
         class_templates: std::collections::BTreeMap::default(),
         runner_orgs: [org_id.clone()].into_iter().collect(),
+        digest_templates: Default::default(),
         image_digest: Some("sha256:new-dispatcher".into()),
     };
     let mut executor = Executor::connect(&dsn, api.clone(), cfg).await.unwrap();
