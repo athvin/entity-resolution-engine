@@ -173,16 +173,29 @@ CREATE INDEX CONCURRENTLY "audit_session_idx" ON "erweb"."audit" USING btree ("s
     expect(findings).toHaveLength(0);
   });
 
-  it("would refuse the historical 0007 migration without its exemption", () => {
-    const historical = readFileSync(path.resolve("drizzle/0007_thick_cyclops.sql"), "utf8")
-      .split("\n")
-      .filter((line) => !line.includes("er-contract:"))
-      .join("\n");
-    const { findings } = findBreakingMigrations(migrations({ "0007_x.sql": historical }));
-    expect(
-      findings.some((finding) => finding.what.includes("review_recommendations_org_review_id_pk")),
-    ).toBe(true);
-    expect(findings.some((finding) => finding.what.includes("CONCURRENTLY"))).toBe(true);
+  it("scopes historical exemptions to exact filenames without editing shipped SQL", () => {
+    for (const name of [
+      "0007_thick_cyclops.sql",
+      "0008_dark_hemingway.sql",
+      "0011_slim_santa_claus.sql",
+    ]) {
+      const historical = readFileSync(path.resolve("drizzle", name), "utf8");
+      expect(historical).not.toContain("er-contract:");
+      expect(findBreakingMigrations(migrations({ [name]: historical })).findings).toHaveLength(0);
+
+      const renamed = findBreakingMigrations(migrations({ [`9999_${name}`]: historical }));
+      expect(renamed.findings.length).toBeGreaterThan(0);
+      if (name.startsWith("0007_")) {
+        expect(
+          renamed.findings.some((finding) =>
+            finding.what.includes("review_recommendations_org_review_id_pk"),
+          ),
+        ).toBe(true);
+        expect(renamed.findings.some((finding) => finding.what.includes("CONCURRENTLY"))).toBe(
+          true,
+        );
+      }
+    }
   });
 });
 

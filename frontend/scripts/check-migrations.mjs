@@ -87,6 +87,21 @@ import process from "node:process";
 const CONTRACT_MARKER = "er-contract:";
 const CONTRACT_MIN_REASON = 30;
 
+const HISTORICAL_EXEMPTIONS = new Map([
+  [
+    "0007_thick_cyclops.sql",
+    "Historical dataset-scoping migration shipped before same-object swaps and concurrent index builds were required.",
+  ],
+  [
+    "0008_dark_hemingway.sql",
+    "Historical audit indexes shipped before concurrent builds were required on existing tables.",
+  ],
+  [
+    "0011_slim_santa_claus.sql",
+    "Historical identity index shipped before concurrent builds were required on existing tables.",
+  ],
+]);
+
 /**
  * Hard breaks: the old pod's SQL fails outright. Applied to SQL with comments
  * and string literals stripped, so a pattern cannot fire on prose or a value.
@@ -326,7 +341,10 @@ export function findBreakingMigrations(dir) {
     .sort();
   for (const name of files) {
     const raw = readFileSync(path.join(dir, name), "utf8");
-    const { exempt, reason } = contractExemption(raw);
+    const marker = contractExemption(raw);
+    const historicalReason = HISTORICAL_EXEMPTIONS.get(name);
+    const exempt = marker.exempt || historicalReason !== undefined;
+    const reason = marker.exempt ? marker.reason : (historicalReason ?? "");
     const sql = stripNoise(raw);
 
     const hits = HARD.filter((rule) => rule.re.test(sql)).map((rule) => rule.what);
