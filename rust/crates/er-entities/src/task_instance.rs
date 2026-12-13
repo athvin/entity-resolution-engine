@@ -1087,6 +1087,49 @@ RETURNING
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// One live task instance whose immutable image differs from the release about to run destructive schema contract fixups.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct ActiveImageMismatchRow {
+        pub id: String,
+        pub image_digest: Option<String>,
+    }
+
+    pub async fn active_image_mismatch(
+        client: &impl ::tokio_postgres::GenericClient,
+        expected_image: &str,
+    ) -> ::std::result::Result<Vec<ActiveImageMismatchRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT id, image_digest
+FROM public.task_instances
+WHERE live IS TRUE
+  AND state NOT IN ('succeeded', 'skipped', 'failed', 'timed_out',
+                    'upstream_failed', 'upstream_skipped', 'canceled')
+  AND image_digest IS DISTINCT FROM $1
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "task_instance",
+            "read",
+            "active_image_mismatch",
+            "task_instances",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&expected_image])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(ActiveImageMismatchRow {
+                    id: row.try_get("id")?,
+                    image_digest: row.try_get("image_digest")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// Every try of every task of one job, live and archived, in topological then try order (the job page's task list and its archived-tries disclosure).
     pub async fn by_job(
         client: &impl ::tokio_postgres::GenericClient,

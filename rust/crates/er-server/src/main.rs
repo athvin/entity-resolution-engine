@@ -4,6 +4,9 @@
 //! - `migrate` — ensure the control-plane schema (baseline + reconciler) and
 //!   install the DDL-ledger event triggers; the web-api pod's init container,
 //!   and the one-off master-DSN run the ledger install needs.
+//! - `migrate-contract --expect-image-digest DIGEST` — after old pods retire,
+//!   refuse older/unknown active workers, then apply contract fixups and validate
+//!   deferred constraints.
 //! - `migrate-web` — upgrade the web schema using `ERWEB_DATABASE_URL` and
 //!   its existing Drizzle journal.
 //! - `migrate-tenants [--plan] [--timeout-secs N]` — plan every lake read-only,
@@ -96,6 +99,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
     }
     match args.get(1).map(String::as_str) {
         Some("migrate") => return migrate(&args[2..]).await,
+        Some("migrate-contract") => return migrate_contract(&args[2..]).await,
         Some("migrate-web") => {
             if args.len() != 2 {
                 return Err("migrate-web takes no arguments".into());
@@ -289,6 +293,31 @@ async fn migrate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
              (requires superuser/rds_superuser) — run `er-server migrate` with the master DSN"
         );
     }
+    Ok(())
+}
+
+async fn migrate_contract(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [flag, expected] = args else {
+        return Err("migrate-contract requires --expect-image-digest sha256:<64 hex>".into());
+    };
+    if flag != "--expect-image-digest"
+        || expected
+            .strip_prefix("sha256:")
+            .is_none_or(|hex| hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err("migrate-contract requires --expect-image-digest sha256:<64 hex>".into());
+    }
+    let dsn =
+        std::env::var("ER_PG_DSN").map_err(|_| "ER_PG_DSN is required for migrate-contract")?;
+    let mut client = er_server::pg::connect(&dsn).await?;
+    if let Err(error) = er_server::pg::migrate_contract(&mut client, expected).await {
+        eprintln!(
+            "er-server migrate-contract: {}",
+            er_server::errfmt::chain(&error)
+        );
+        return Err("the post-retire schema contract could not be applied".into());
+    }
+    eprintln!("er-server: post-retire schema contract applied and constraints validated");
     Ok(())
 }
 

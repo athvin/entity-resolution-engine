@@ -157,6 +157,7 @@ mod pg_sample_dataset;
 mod pg_satoken;
 mod pg_scheduler_tick;
 mod pg_schedules;
+mod pg_schema_contract;
 mod pg_schema_coverage;
 mod pg_schema_finish;
 mod pg_schema_race;

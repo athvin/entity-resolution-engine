@@ -300,7 +300,22 @@ async fn lake_local_keys_are_unique_per_dataset_not_per_org() {
         ))
         .await
         .unwrap();
+    client
+        .execute(
+            "INSERT INTO public.schema_migrations (id, catalog_hash, kind, applied_by) \
+             VALUES ($1, $2, 'verified', 'pg_dataset_scoped_keys')",
+            &[&er_ids::new_v7(), &DATASET_EXPAND_CATALOG],
+        )
+        .await
+        .unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
+    for index in RETIRED_INDEXES {
+        assert!(
+            index_exists(&client, index).await,
+            "{index} survives the pre-cutover expand"
+        );
+    }
+    pg::migrate_contract(&mut client, TEST_IMAGE).await.unwrap();
     for index in RETIRED_INDEXES {
         assert!(
             !index_exists(&client, index).await,
@@ -339,7 +354,7 @@ async fn lake_local_keys_are_unique_per_dataset_not_per_org() {
         ))
         .await
         .unwrap();
-    match pg::ensure_schema(&mut client).await {
+    match pg::migrate_contract(&mut client, TEST_IMAGE).await {
         Err(pg::SchemaError::ContractNotReady { fixup, after }) => {
             assert_eq!(fixup, CONTRACT);
             assert_eq!(after, EXPAND_CATALOG);
@@ -353,7 +368,10 @@ async fn lake_local_keys_are_unique_per_dataset_not_per_org() {
 /// The contract half's fixup, and the catalog of the expand release it waits
 /// for (#1699, merged as 76306d09).
 const CONTRACT: &str = "0013_drop_org_scoped_unique_keys";
+const TEST_IMAGE: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 const EXPAND_CATALOG: &str = "e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0";
+const DATASET_EXPAND_CATALOG: &str =
+    "bbb067f8f6e59817fc972f51e6aa03379b9632bc268f189a7b0377fb06d00f87";
 
 /// The indexes the contract half removes from a live store.
 const RETIRED_INDEXES: [&str; 4] = [

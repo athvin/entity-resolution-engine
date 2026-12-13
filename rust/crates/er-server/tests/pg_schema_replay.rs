@@ -15,6 +15,8 @@ use er_server::pg;
 
 use crate::common;
 
+const TEST_IMAGE: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+
 #[tokio::test]
 async fn a_live_older_store_boots_through_the_deferred_replay() {
     let Some(db) = common::fresh_db("schemareplay").await else {
@@ -124,18 +126,12 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         "the aged org converged to its default dataset"
     );
 
-    // ---- phase 3: an APPLIED contract fixup must not refuse a boot ---------
-    //
-    // `0004_dataset_id_required` is the registry's first gated `Kind::Contract`:
-    // it may only run on a store that recorded the release which stopped
-    // addressing these rows by org. Give the guard a history it cannot possibly
-    // satisfy — a catalog version no build ever carried — while leaving the
-    // ledger row phase 2 wrote in place.
-    //
-    // Boot must still succeed. Once the ledger says the fixup ran, the removal
-    // has already happened, so a refusal could not undo it; it would only
-    // strand a store that migrated correctly, permanently and on every
-    // subsequent boot. That is why the ledger is consulted before the guard.
+    // ---- phase 3: an APPLIED contract fixup must not refuse ---------------
+    // Apply the contract while this fresh fixture has only current history,
+    // then add a catalog no build ever carried. The ledger row is consulted
+    // before the history guard, so the already-applied removal cannot strand
+    // a correctly migrated store.
+    pg::migrate_contract(&mut client, TEST_IMAGE).await.unwrap();
     let foreign = "0".repeat(64);
     client
         .execute(
@@ -146,25 +142,25 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .await
         .unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
+    pg::migrate_contract(&mut client, TEST_IMAGE).await.unwrap();
 
-    // ---- phase 4: ...because that history really is unsatisfiable ----------
-    //
-    // The control for phase 3. Drop only the one ledger row and the same boot
-    // now refuses, which is what makes phase 3's success attributable to the
-    // ordering rather than to a guard that never fires.
+    // ---- phase 4: an UNAPPLIED contract still refuses ----------------------
     client
         .execute(
             "DELETE FROM public.fixups WHERE name = $1",
-            &[&"0004_dataset_id_required"],
+            &[&"0013_drop_org_scoped_unique_keys"],
         )
         .await
         .unwrap();
-    let err = pg::ensure_schema(&mut client).await.expect_err(
-        "an unapplied contract fixup on a store missing its expand release must refuse",
-    );
+    pg::ensure_schema(&mut client)
+        .await
+        .expect("expand never runs a destructive contract");
+    let err = pg::migrate_contract(&mut client, TEST_IMAGE)
+        .await
+        .expect_err("an unapplied contract missing its expand release must refuse");
     match err {
         pg::SchemaError::ContractNotReady { fixup, .. } => {
-            assert_eq!(fixup, "0004_dataset_id_required");
+            assert_eq!(fixup, "0013_drop_org_scoped_unique_keys");
         }
         other => panic!("expected ContractNotReady, got {other}"),
     }
@@ -181,7 +177,7 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
     client
         .execute(
             "INSERT INTO public.fixups (id, name, applied_by)
-             VALUES ($1, '0004_dataset_id_required', 'pg_schema_replay')",
+             VALUES ($1, '0013_drop_org_scoped_unique_keys', 'pg_schema_replay')",
             &[&er_ids::new_v7()],
         )
         .await

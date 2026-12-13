@@ -78,6 +78,16 @@ pub enum SchemaError {
          and this store has no record of {after} — deploy that release first"
     )]
     ContractNotReady { fixup: String, after: String },
+    /// A database-backed worker still runs an unknown or older image.
+    #[error(
+        "{relation} {id} is active on image {actual:?}, not the retired-release build {expected}"
+    )]
+    BuildNotRetired {
+        relation: &'static str,
+        id: String,
+        actual: Option<String>,
+        expected: String,
+    },
 }
 
 /// Ensure the control-plane schema under the advisory-lock bootstrap (db.py
@@ -523,7 +533,7 @@ async fn apply_indexes(
     }
 }
 
-async fn record_index_statement(
+async fn record_schema_statement(
     client: &Client,
     hash: &str,
     relation: &str,
@@ -560,7 +570,7 @@ async fn apply_indexes_locked(
         if operation.concurrent() {
             let sql = operation.sql();
             client.batch_execute(&sql).await?;
-            record_index_statement(client, &hash, operation.relation(), &sql).await?;
+            record_schema_statement(client, &hash, operation.relation(), &sql).await?;
             tracing::info!(
                 relation = operation.relation(),
                 index = operation.name(),
@@ -577,9 +587,84 @@ async fn apply_indexes_locked(
     for operation in ordinary {
         let sql = operation.sql();
         tx.batch_execute(&sql).await?;
-        record_index_statement(tx.client(), &hash, operation.relation(), &sql).await?;
+        record_schema_statement(tx.client(), &hash, operation.relation(), &sql).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Run the destructive schema phase after the deploy has observed retirement.
+/// Database workers are checked here; serving pod identity is checked by the
+/// deploy script before it invokes this command.
+pub async fn migrate_contract(
+    client: &mut Client,
+    expected_image_digest: &str,
+) -> Result<(), SchemaError> {
+    ensure_schema(client).await?;
+    if let Some(row) = er_entities::job::read::active_image_mismatch(client, expected_image_digest)
+        .await?
+        .into_iter()
+        .next()
+    {
+        return Err(SchemaError::BuildNotRetired {
+            relation: "jobs",
+            id: row.id,
+            actual: row.image_digest,
+            expected: expected_image_digest.to_string(),
+        });
+    }
+    if let Some(row) =
+        er_entities::task_instance::read::active_image_mismatch(client, expected_image_digest)
+            .await?
+            .into_iter()
+            .next()
+    {
+        return Err(SchemaError::BuildNotRetired {
+            relation: "task_instances",
+            id: row.id,
+            actual: row.image_digest,
+            expected: expected_image_digest.to_string(),
+        });
+    }
+    crate::fixups::apply_contract_fixups(client).await?;
+    validate_not_valid_constraints(client).await
+}
+
+async fn validate_not_valid_constraints(client: &mut Client) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let rows = client
+        .query(
+            "SELECT c.conname::text AS name, t.relname::text AS relation \
+             FROM pg_constraint c \
+             JOIN pg_class t ON t.oid = c.conrelid \
+             JOIN pg_namespace n ON n.oid = t.relnamespace \
+             WHERE n.nspname = 'public' AND t.relname = ANY($1) \
+               AND c.contype IN ('c', 'f') AND NOT c.convalidated \
+             ORDER BY t.relname, c.conname",
+            &[&relations],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let hash = er_entity_diff::catalog_hash(&catalog, er_entity_spec::Store::Postgres);
+    for row in rows {
+        let name: String = row.get("name");
+        let relation: String = row.get("relation");
+        let relation_ident = relation.replace('"', "\"\"");
+        let name_ident = name.replace('"', "\"\"");
+        let sql = format!(
+            "ALTER TABLE public.\"{relation_ident}\" VALIDATE CONSTRAINT \"{name_ident}\";"
+        );
+        client.batch_execute(&sql).await?;
+        record_schema_statement(client, &hash, &relation, &sql).await?;
+        tracing::info!(
+            relation,
+            constraint = name,
+            "a deferred schema constraint was validated"
+        );
+    }
     Ok(())
 }
 

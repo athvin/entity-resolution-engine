@@ -8451,6 +8451,32 @@
       ]
     },
     {
+      "path": "entities/job/read/active_image_mismatch.sql",
+      "entity": "job",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT id, image_digest\nFROM public.jobs\nWHERE state NOT IN ('succeeded', 'failed', 'canceled')\n  AND image_digest IS DISTINCT FROM $1\nLIMIT 1\n",
+      "params": [
+        {
+          "name": "expected_image",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "image_digest",
+          "type": "varchar",
+          "nullable": true
+        }
+      ]
+    },
+    {
       "path": "entities/job/read/by_id.sql",
       "entity": "job",
       "operation": "read",
@@ -24236,6 +24262,32 @@
           "name": "updated_at",
           "type": "timestamp",
           "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/task_instance/read/active_image_mismatch.sql",
+      "entity": "task_instance",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT id, image_digest\nFROM public.task_instances\nWHERE live IS TRUE\n  AND state NOT IN ('succeeded', 'skipped', 'failed', 'timed_out',\n                    'upstream_failed', 'upstream_skipped', 'canceled')\n  AND image_digest IS DISTINCT FROM $1\nLIMIT 1\n",
+      "params": [
+        {
+          "name": "expected_image",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "image_digest",
+          "type": "varchar",
+          "nullable": true
         }
       ]
     },

@@ -131,6 +131,15 @@ async fn concurrent_boots_against_an_aged_store_do_not_deadlock() {
         }
     }
 
+    // Destructive convergence is the post-retire phase, not any booter's
+    // pre-upgrade expand. No active workers exist in this fixture.
+    pg::migrate_contract(
+        &mut client,
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    )
+    .await
+    .unwrap();
+
     // ---- phase 3: and the store is actually current afterwards ------------
     //
     // Every boot returning Ok is not enough on its own. Serialising phase 4

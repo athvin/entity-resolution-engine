@@ -543,6 +543,47 @@ RETURNING
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// One active job whose immutable image differs from the release about to run destructive schema contract fixups.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct ActiveImageMismatchRow {
+        pub id: String,
+        pub image_digest: Option<String>,
+    }
+
+    pub async fn active_image_mismatch(
+        client: &impl ::tokio_postgres::GenericClient,
+        expected_image: &str,
+    ) -> ::std::result::Result<Vec<ActiveImageMismatchRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT id, image_digest
+FROM public.jobs
+WHERE state NOT IN ('succeeded', 'failed', 'canceled')
+  AND image_digest IS DISTINCT FROM $1
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "active_image_mismatch",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&expected_image])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(ActiveImageMismatchRow {
+                    id: row.try_get("id")?,
+                    image_digest: row.try_get("image_digest")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// One job by id, scoped to its org (the job detail view).
     pub async fn by_id(
         client: &impl ::tokio_postgres::GenericClient,
