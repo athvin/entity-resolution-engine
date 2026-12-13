@@ -38,6 +38,11 @@ class RetirementDrain(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertNotIn("scaled", done.stdout)
 
+    def test_idle_loopback_api_keepalive_does_not_block_retirement(self):
+        script = SCRIPT.read_text()
+        self.assertIn("[3000, 8001, 8002].includes(port)", script)
+        self.assertNotIn("8000, 8001", script)
+
     def test_grace_covers_the_export_window(self):
         chart = (ROOT / "infra/k8s/charts/er-platform/templates/deployment-web-api.yaml").read_text()
         self.assertIn("terminationGracePeriodSeconds: 3600", chart)
