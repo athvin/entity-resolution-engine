@@ -47,6 +47,10 @@ class RollingReplicaContract(unittest.TestCase):
         self.assertEqual(pdbs[0]["spec"]["minAvailable"], 1)
         self.assertEqual(pdbs[0]["spec"]["selector"], {"matchLabels": spec["selector"]["matchLabels"]})
 
+    def test_cutover_preserves_the_candidate_replica_count(self):
+        cutover = (ROOT / "scripts/ci/deploy-cutover.py").read_text()
+        self.assertIn("f'color.{self.target}.replicas': e.get('WEB_REPLICAS', '2')", cutover)
+
     def test_candidate_uses_two_replicas_and_kind_keeps_its_capacity_budget(self):
         deploy = (ROOT / "scripts/ci/deploy-inactive-colour.sh").read_text()
         self.assertIn('color.$TARGET.replicas=${WEB_REPLICAS:-2}', deploy)
