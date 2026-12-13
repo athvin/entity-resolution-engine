@@ -101,21 +101,6 @@ const HISTORICAL_EXEMPTIONS = new Map([
   ],
 ]);
 
-const HISTORICAL_EXEMPTIONS = new Map([
-  [
-    "0007_thick_cyclops.sql",
-    "Historical dataset-scoping migration shipped before same-object swaps and concurrent index builds were required.",
-  ],
-  [
-    "0008_dark_hemingway.sql",
-    "Historical audit indexes shipped before concurrent builds were required on existing tables.",
-  ],
-  [
-    "0011_slim_santa_claus.sql",
-    "Historical identity index shipped before concurrent builds were required on existing tables.",
-  ],
-]);
-
 /**
  * Hard breaks: the old pod's SQL fails outright. Applied to SQL with comments
  * and string literals stripped, so a pattern cannot fire on prose or a value.
