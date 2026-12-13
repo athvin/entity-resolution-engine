@@ -93,7 +93,6 @@ class Cutover:
             'efs.browserAssetsAccessPointId': e['BROWSER_AP'],
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.replicas': e.get('WEB_REPLICAS', '2'),
-            'executor.retainedDigests': '{' + e.get('RETAINED_DIGESTS', '') + '}',
             f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.browserApp': 'true',
             f'color.{self.target}.workspaceAssets.digest': e['NEW_WORKSPACE_ASSETS'],
@@ -123,6 +122,11 @@ class Cutover:
 
         for key, value in values.items():
             args += ['--set', f'{key}={value}']
+        retained = e.get('RETAINED_DIGESTS', '')
+        if retained:
+            args += ['--set', f'executor.retainedDigests={{{retained}}}']
+        else:
+            args += ['--set-json', 'executor.retainedDigests=[]']
         with tempfile.TemporaryDirectory() as directory:
             for color in (self.live, self.target):
                 path = Path(directory) / color

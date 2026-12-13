@@ -142,6 +142,18 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('images.api.digest=sha256:newapi', flip)
         self.assertIn('images.api.digest=sha256:oldapi', rollback)
 
+    def test_empty_retention_uses_an_empty_json_list(self):
+        with patch.object(cutover, 'command', return_value='upgraded') as run:
+            self.gate.upgrade('green')
+        args = run.call_args.args[0]
+        self.assertIn('--set-json', args)
+        self.assertIn('executor.retainedDigests=[]', args)
+        self.assertNotIn('executor.retainedDigests={}', args)
+
+        with patch.object(cutover, 'command', return_value='upgraded') as run:
+            self.prepared_gate({**self.env, 'RETAINED_DIGESTS': 'sha256:oldapi'}).upgrade('green')
+        self.assertIn('executor.retainedDigests={sha256:oldapi}', run.call_args.args[0])
+
     def test_missing_staged_manifest_prevents_any_selector_upgrade(self):
         self.capture.side_effect = ValueError('missing staged Deployment')
         gate = self.dev_gate()

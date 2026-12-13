@@ -47,7 +47,8 @@ class ImagePinContract(unittest.TestCase):
     def test_preflight_is_wired_into_staging_and_cutover(self):
         inactive = (ROOT / "scripts/ci/deploy-inactive-colour.sh").read_text()
         self.assertIn("bash scripts/ci/deploy-preflight-images.sh", inactive)
-        self.assertIn("executor.retainedDigests={$retained}", inactive)
+        self.assertIn('executor.retainedDigests={$retained}', inactive)
+        self.assertIn('executor.retainedDigests=[]', inactive)
         cutover = (ROOT / "scripts/ci/deploy-cutover.py").read_text()
         self.assertIn("executor.retainedDigests", cutover)
         self.assertIn("RETAINED_DIGESTS", cutover)

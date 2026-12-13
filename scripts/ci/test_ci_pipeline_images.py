@@ -78,6 +78,26 @@ class PipelineImageTests(unittest.TestCase):
         self.assertNotIn("images.api.digest=sha256:newapi", calls)
         self.assertIn("executor.retainedDigests={sha256:oldapi}", calls)
 
+    def test_inactive_deploy_uses_an_empty_json_list_without_retained_digests(self):
+        self.executable(
+            "kubectl",
+            'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
+            'case "$*" in\n'
+            '  *create*--dry-run=client*) printf \'{"spec":{"template":{"spec":{"containers":[{}]}}}}\\n\';;\n'
+            '  *create*-f*) cat > "$CALL_LOG.manifest";;\n'
+            '  *status.succeeded*) printf "1\\n";;\n'
+            '  *status.failed*) printf "0\\n";;\n'
+            '  *logs*) printf "\\n";;\n'
+            '  *workspace-assets*) printf "registry/er-workspace-assets@sha256:newassets\\n";;\n'
+            'esac\n',
+        )
+        result = self.run_script("deploy-inactive-colour.sh", self.environment())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text().splitlines()
+        self.assertIn("--set-json", calls)
+        self.assertIn("executor.retainedDigests=[]", calls)
+        self.assertNotIn("executor.retainedDigests={}", calls)
+
     def test_first_install_uses_the_candidate_for_both(self):
         result = self.run_script(
             "deploy-inactive-colour.sh",

@@ -39,7 +39,6 @@ done
 retained="$(bash scripts/ci/deploy-preflight-images.sh)"
 args=(
 	--namespace "$CI_NAMESPACE" --set "developer=$CI_NAMESPACE"
-	--set "executor.retainedDigests={$retained}"
 	--set "images.migrator.digest=$NEW_API"
 	--set "images.web.digest=$NEW_WEB"
 	--set "efs.fileSystemId=$FS"
@@ -53,6 +52,11 @@ args=(
 	--set "color.$TARGET.web.digest=$NEW_WEB"
 	--set "color.$TARGET.workspaceAssets.digest=$NEW_WORKSPACE_ASSETS"
 )
+if [ -n "$retained" ]; then
+	args+=(--set "executor.retainedDigests={$retained}")
+else
+	args+=(--set-json "executor.retainedDigests=[]")
+fi
 if [ -n "${PLATFORM_VALUES:-}" ]; then
 	args+=(-f "$PLATFORM_VALUES")
 fi
