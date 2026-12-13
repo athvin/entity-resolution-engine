@@ -5406,7 +5406,7 @@ export interface components {
              */
             snapshot: number;
         };
-        /** @description A resumed job, requeued: the body of `POST …/jobs/{job_id}/resume`. */
+        /** @description A fresh planning job accepted for a resume: the body of `POST …/jobs/{job_id}/resume`. */
         ResumeAccepted: {
             job_id: string;
             state: string;
