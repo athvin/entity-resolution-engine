@@ -25,6 +25,7 @@ class StaticAssetContract(unittest.TestCase):
         self.assertTrue(helper.exists())
         self.assertIn("git merge-base --is-ancestor", helper.read_text())
         self.assertNotIn("[:100]", helper.read_text())
+        self.assertIn("imageTags[?length(@) == 40][0]", helper.read_text())
 
     def test_weighted_listener_rules_enable_group_stickiness(self):
         edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()
