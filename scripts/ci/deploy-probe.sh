@@ -41,9 +41,10 @@
 #
 # TWO CONTAINERS, TWO CREDENTIALS. The init container `setup` is the only place
 # the operator token is mounted: it ensures the canary org (`deploy-canary`), seeds
-# it through the tenant-public API, and mints a short-lived admin key into an
-# emptyDir. The `probe` container holds only that key, and revokes it at the
-# end. No ServiceAccount token is mounted in either.
+# it through the tenant-public API, and mints the probe key into an emptyDir.
+# The `probe` container holds only that key. Admin keys revoke themselves;
+# `stop` revokes a viewer key through the current web pod's operator credential.
+# No ServiceAccount token is mounted in either.
 #
 # Inputs (env):
 #   CI_NAMESPACE     namespace to probe (default `ci`)
@@ -54,6 +55,9 @@
 #   BULK_ROWS        synthetic rows behind the slow export (default 100000;
 #                    seeded once per namespace, 0 disables the stream check)
 #   RUNS             on|off — back-to-back runs during the window (default on)
+#   PROBE_KEY_ROLE   admin|viewer — probe credential (default admin; prod viewer)
+#   WEB_URL/API_URL  public probe edges; setup always uses the internal API
+#   CUSTOMER_API_URL customer edge (default internal Service)
 #   CANARY_MODE      byo|auto — how the canary org is made (default byo, which
 #                    is dev `ci`: no ER_PROVISION_MODE there, so the org carries
 #                    a file-backed lake on the `er-efs` volume, and setup alone
@@ -280,6 +284,9 @@ stop() {
 	# next deploy's own hook Jobs (er-db-bootstrap, the schema migration) were
 	# refused (#1821). A probe with no verdict is kept for diagnosis instead.
 	kubectl -n "$NS" delete job "$job" --ignore-not-found --wait=false >/dev/null || true
+	if ! revoke_readonly_key "$file"; then
+		printf '::warning::the read-only probe key could not be revoked; the verdict will fail\n' >&2
+	fi
 
 	# Which known gaps may excuse a failure: those whose ticket is still OPEN.
 	# A lookup that fails excuses nothing.
@@ -310,6 +317,32 @@ stop() {
 		fi
 	fi
 	return "$rc"
+}
+
+revoke_readonly_key() {
+	local file="$1" key_id org role colour
+	read -r key_id org role < <(node -e '
+		const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+		console.log(`${v.keyId ?? ""} ${v.org ?? ""} ${v.keyRole ?? "admin"}`);' "$file")
+	[ "$role" = viewer ] || return 0
+	[ -n "$key_id" ] && [ -n "$org" ] || return 1
+	colour="$(kubectl -n "$NS" get svc er-web -o jsonpath='{.spec.selector.er\.dupezero\.com/color}' 2>/dev/null || true)"
+	[ -n "$colour" ] || return 1
+	kubectl -n "$NS" exec "deploy/web-api-$colour" -c er-web -- node -e '
+		const [org, keyId] = process.argv.slice(1);
+		fetch(`http://localhost:8000/v1/orgs/${org}/api-keys/${keyId}`, {
+			method: "DELETE",
+			headers: { Authorization: `Bearer ${process.env.ERSERVER_OPERATOR_TOKEN}` },
+		}).then((r) => {
+			console.log(`read-only probe key revocation: ${r.status}`);
+			process.exit(r.ok ? 0 : 1);
+		}).catch((error) => { console.error(error); process.exit(1); });' "$org" "$key_id" || return 1
+	node -e '
+		const fs = require("fs");
+		const file = process.argv[1];
+		const verdict = JSON.parse(fs.readFileSync(file, "utf8"));
+		verdict.keyRevoked = true;
+		fs.writeFileSync(file, JSON.stringify(verdict, null, 2));' "$file"
 }
 
 # Wait until the retired colour has no pods, then SETTLE_SECONDS more. Bounded:
@@ -450,6 +483,7 @@ ${efs_volume}
             - { name: FIXTURE_DIR, value: "/probe" }
             - { name: WORK_DIR, value: "/work" }
             - { name: CANARY_MODE, value: "$mode" }
+            - { name: PROBE_KEY_ROLE, value: "${PROBE_KEY_ROLE:-admin}" }
             - { name: CANARY_BYO_ROOT, value: "/srv/er" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
@@ -468,8 +502,9 @@ ${efs_mount}
           image: $image
           command: ["node", "/probe/deploy-probe.mjs", "run"]
           env:
-            - { name: WEB_URL, value: "http://er-web:3000" }
-            - { name: API_URL, value: "http://er-api:8000" }
+            - { name: WEB_URL, value: "${WEB_URL:-http://er-web:3000}" }
+            - { name: API_URL, value: "${API_URL:-http://er-api:8000}" }
+            - { name: CUSTOMER_API_URL, value: "${CUSTOMER_API_URL:-http://er-customer-api:8001}" }
             - { name: WORK_DIR, value: "/work" }
             - { name: CHECK_CUSTOMER_API, value: "${CHECK_CUSTOMER_API:-0}" }
             - { name: MAX_SECONDS, value: "${MAX_SECONDS:-5400}" }
