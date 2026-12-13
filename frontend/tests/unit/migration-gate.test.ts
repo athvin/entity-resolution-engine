@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -82,15 +82,12 @@ describe("hard breaks are refused", () => {
   });
 });
 
-describe("invariant swaps turn on whether something is added back", () => {
-  it("allows a DROP INDEX that is replaced in the same migration", () => {
-    // 0007_thick_cyclops.sql in the real tree: drops three indexes and a
-    // primary key, adds the dataset-scoped replacements for all four. The
-    // window is one transaction.
+describe("invariant swaps require the same object", () => {
+  it("allows a DROP INDEX replaced under the same name without blocking writes", () => {
     const { findings } = findBreakingMigrations(
       migrations({
         "0007_x.sql": `DROP INDEX "erweb"."segments_org_idx";
-CREATE INDEX "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
+CREATE INDEX CONCURRENTLY "segments_org_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
       }),
     );
     expect(findings).toHaveLength(0);
@@ -102,14 +99,14 @@ CREATE INDEX "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dat
       migrations({ "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";` }),
     );
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.what).toContain("no replacement");
+    expect(findings[0]?.what).toContain("no same-object replacement");
   });
 
   it("allows a DROP CONSTRAINT that is replaced, refuses one that is not", () => {
     const replaced = findBreakingMigrations(
       migrations({
         "0001_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";
-ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
+ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk" PRIMARY KEY("org","dataset");`,
       }),
     );
     expect(replaced.findings).toHaveLength(0);
@@ -118,6 +115,74 @@ ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
       migrations({ "0002_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";` }),
     );
     expect(bare.findings).toHaveLength(1);
+  });
+});
+
+describe("blue/green migration guards", () => {
+  it("refuses a differently named index replacement", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";
+CREATE INDEX CONCURRENTLY "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("segments_org_idx");
+  });
+
+  it("does not match the same index name in another schema", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";
+CREATE INDEX CONCURRENTLY "segments_org_idx" ON "other"."segments" USING btree ("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("erweb.segments_org_idx");
+  });
+
+  it("does not let an unrelated constraint replacement excuse a drop", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";
+ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("r_pk");
+  });
+
+  it("refuses a blocking index build on an existing table", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `CREATE INDEX "audit_session_idx" ON "erweb"."audit" USING btree ("session_id");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("CONCURRENTLY");
+  });
+
+  it("allows a plain index created with its table and a concurrent index on an existing table", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `CREATE TABLE "erweb"."events" ("id" text PRIMARY KEY);
+CREATE INDEX "events_id_idx" ON "erweb"."events" USING btree ("id");
+CREATE INDEX CONCURRENTLY "audit_session_idx" ON "erweb"."audit" USING btree ("session_id");`,
+      }),
+    );
+    expect(findings).toHaveLength(0);
+  });
+
+  it("would refuse the historical 0007 migration without its exemption", () => {
+    const historical = readFileSync(path.resolve("drizzle/0007_thick_cyclops.sql"), "utf8")
+      .split("\n")
+      .filter((line) => !line.includes("er-contract:"))
+      .join("\n");
+    const { findings } = findBreakingMigrations(migrations({ "0007_x.sql": historical }));
+    expect(
+      findings.some((finding) => finding.what.includes("review_recommendations_org_review_id_pk")),
+    ).toBe(true);
+    expect(findings.some((finding) => finding.what.includes("CONCURRENTLY"))).toBe(true);
   });
 });
 
