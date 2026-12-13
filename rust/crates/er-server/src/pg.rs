@@ -59,6 +59,12 @@ pub enum SchemaError {
     /// The concurrent index phase could not acquire its session lock.
     #[error("acquiring the control-plane index-build lock timed out")]
     IndexLockTimeout,
+    /// An online index read, statement, transaction, or ledger write failed.
+    #[error("applying an online control-plane index change")]
+    IndexPostgres(#[source] PgError),
+    /// An index name, relation, or constraint shape is unsafe to mutate.
+    #[error("refusing unsafe reconciliation of index {name}: {reason}")]
+    UnsafeIndex { name: String, reason: String },
     /// A contract fixup — one that removes something an older release still
     /// reads — was reached on a store that has no record of the release which
     /// stopped reading it. Running it would break whatever is still serving
@@ -83,14 +89,18 @@ pub enum SchemaError {
 /// binary cannot replace a newer history function. Otherwise the baseline
 /// provisions missing tables and the reconciler applies additive columns under
 /// the same advisory lock, recording each statement in
-/// `public.schema_migrations`; a breaking difference stops the boot. Missing
-/// indexes on existing tables are built concurrently outside a transaction,
-/// serialized by a session-scoped index-build advisory lock.
+/// `public.schema_migrations`; a breaking difference stops the boot. Missing,
+/// changed, and invalid indexes on existing tables are rebuilt concurrently
+/// outside a transaction, serialized by a session-scoped index-build advisory
+/// lock. Undeclared indexes are left alone unless an exact removal is approved.
 ///
 /// # Errors
 /// A DDL / transaction error, or a breaking difference the reconciler refuses.
 const LOCK_TIMEOUT: &str = "5s";
-const LOCK_ATTEMPTS: usize = 3;
+// Six booters recovering an aged store can queue behind legitimate DDL and
+// index work for more than fifteen seconds; twelve attempts bound that wait at
+// roughly one minute rather than failing a healthy concurrent deployment.
+const LOCK_ATTEMPTS: usize = 12;
 
 /// Ensure the control-plane schema with bounded lock waits and retries.
 ///
@@ -105,11 +115,13 @@ fn lock_timed_out(error: &SchemaError) -> bool {
         return true;
     }
     let (SchemaError::Postgres(error)
+    | SchemaError::IndexPostgres(error)
     | SchemaError::Reconcile(er_entity_diff::ReconcileError::Postgres(error))) = error
     else {
         return false;
     };
     error.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+        || error.code() == Some(&tokio_postgres::error::SqlState::T_R_DEADLOCK_DETECTED)
 }
 
 /// Ensure the control-plane schema with an explicit lock timeout.
@@ -120,11 +132,26 @@ pub async fn ensure_schema_with_lock_timeout(
     client: &mut Client,
     timeout: &str,
 ) -> Result<(), SchemaError> {
+    ensure_schema_with_approved_index_removals(client, timeout, &[]).await
+}
+
+/// Ensure the schema and explicitly approve drops of otherwise unowned indexes
+/// by `(relation, name)`. Normal boots pass no approvals: an undeclared live
+/// index may belong to a newer release during rollback and is left alone.
+///
+/// # Errors
+/// A DDL / transaction error, an unsafe approved removal, or a breaking schema
+/// difference the reconciler refuses.
+pub async fn ensure_schema_with_approved_index_removals(
+    client: &mut Client,
+    timeout: &str,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
     for attempt in 1..=LOCK_ATTEMPTS {
-        match ensure_schema_once(client, timeout).await {
+        match ensure_schema_once(client, timeout, approved_removals).await {
             Ok(()) => return Ok(()),
             Err(error) if lock_timed_out(&error) && attempt < LOCK_ATTEMPTS => {
-                tracing::warn!(attempt, "schema migration hit lock_timeout; retrying");
+                tracing::warn!(attempt, "schema migration hit a retryable lock conflict");
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
             Err(error) => return Err(error),
@@ -133,7 +160,11 @@ pub async fn ensure_schema_with_lock_timeout(
     unreachable!("the lock retry loop returns on success or its final failure")
 }
 
-async fn ensure_schema_once(client: &mut Client, timeout: &str) -> Result<(), SchemaError> {
+async fn ensure_schema_once(
+    client: &mut Client,
+    timeout: &str,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
     client
         .execute("SELECT set_config('lock_timeout', $1, false)", &[&timeout])
         .await?;
@@ -141,9 +172,6 @@ async fn ensure_schema_once(client: &mut Client, timeout: &str) -> Result<(), Sc
     let relations = er_entity_diff::postgres_relations(&catalog);
     let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
     let plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
-    let indexes_current = er_entities::schema::POSTGRES_INDEXES
-        .iter()
-        .all(|index| live.valid_indexes.contains(index.name));
     let constraints_current = catalog
         .for_store(er_entity_spec::Store::Postgres)
         .into_iter()
@@ -164,6 +192,8 @@ async fn ensure_schema_once(client: &mut Client, timeout: &str) -> Result<(), Sc
             })
         });
     let existing_relations = live.columns.keys().cloned().collect();
+    let indexes_current =
+        postgres_index_plan(&live, &existing_relations, approved_removals)?.is_empty();
     let mut deferred: Vec<&str> = Vec::new();
     if !plan.is_empty() || !indexes_current || !constraints_current {
         let tx = client.transaction().await?;
@@ -251,7 +281,7 @@ async fn ensure_schema_once(client: &mut Client, timeout: &str) -> Result<(), Sc
         );
     }
     if !indexes_current {
-        apply_indexes(client, &existing_relations, timeout).await?;
+        apply_indexes(client, &existing_relations, timeout, approved_removals).await?;
     }
     // Data work that needs the reconciler's ADD COLUMNs (backfills) runs after
     // it, and then the convergence ensures (every boot, not semantics-once).
@@ -281,6 +311,152 @@ fn concurrent_index_sql(sql: &str) -> String {
     } else {
         sql.to_string()
     }
+}
+
+#[derive(Debug)]
+enum IndexOperation {
+    Drop {
+        relation: String,
+        name: String,
+        concurrent: bool,
+    },
+    Create {
+        index: &'static er_entities::schema::PostgresIndex,
+        concurrent: bool,
+    },
+}
+
+impl IndexOperation {
+    fn relation(&self) -> &str {
+        match self {
+            Self::Drop { relation, .. } => relation,
+            Self::Create { index, .. } => index.relation,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Drop { name, .. } => name,
+            Self::Create { index, .. } => index.name,
+        }
+    }
+
+    fn concurrent(&self) -> bool {
+        match self {
+            Self::Drop { concurrent, .. } | Self::Create { concurrent, .. } => *concurrent,
+        }
+    }
+
+    fn sql(&self) -> String {
+        match self {
+            Self::Drop {
+                name, concurrent, ..
+            } => {
+                let concurrently = if *concurrent { "CONCURRENTLY " } else { "" };
+                let quoted = name.replace('"', "\"\"");
+                format!("DROP INDEX {concurrently}IF EXISTS public.\"{quoted}\";")
+            }
+            Self::Create { index, concurrent } => {
+                if *concurrent {
+                    concurrent_index_sql(index.sql)
+                } else {
+                    index.sql.to_string()
+                }
+            }
+        }
+    }
+}
+
+fn unsafe_index(name: &str, reason: impl Into<String>) -> SchemaError {
+    SchemaError::UnsafeIndex {
+        name: name.to_string(),
+        reason: reason.into(),
+    }
+}
+
+fn postgres_index_plan(
+    live: &er_entity_diff::LivePostgres,
+    existing_relations: &std::collections::BTreeSet<String>,
+    approved_removals: &[(&str, &str)],
+) -> Result<Vec<IndexOperation>, SchemaError> {
+    let mut names = std::collections::BTreeSet::new();
+    for index in er_entities::schema::POSTGRES_INDEXES {
+        if !names.insert(index.name) {
+            return Err(unsafe_index(
+                index.name,
+                "the catalog declares the name twice",
+            ));
+        }
+    }
+    for (_, name) in approved_removals {
+        if names.contains(name) {
+            return Err(unsafe_index(
+                name,
+                "an approved removal also names a declared index",
+            ));
+        }
+    }
+
+    let mut plan = Vec::new();
+    for index in er_entities::schema::POSTGRES_INDEXES {
+        let concurrent = existing_relations.contains(index.relation);
+        let Some(current) = live.indexes.get(index.name) else {
+            plan.push(IndexOperation::Create { index, concurrent });
+            continue;
+        };
+        if current.relation != index.relation {
+            return Err(unsafe_index(
+                index.name,
+                format!(
+                    "the live index belongs to {}, but the catalog declares it on {}",
+                    current.relation, index.relation
+                ),
+            ));
+        }
+        let wanted = er_entity_diff::normalize_postgres_index_definition(index.sql);
+        if current.valid && current.definition == wanted {
+            continue;
+        }
+        if current.constraint_backed {
+            return Err(unsafe_index(
+                index.name,
+                "the index backs a Postgres constraint",
+            ));
+        }
+        plan.push(IndexOperation::Drop {
+            relation: index.relation.to_string(),
+            name: index.name.to_string(),
+            concurrent,
+        });
+        plan.push(IndexOperation::Create { index, concurrent });
+    }
+
+    for (relation, name) in approved_removals {
+        let Some(current) = live.indexes.get(*name) else {
+            continue;
+        };
+        if current.relation != *relation {
+            return Err(unsafe_index(
+                name,
+                format!(
+                    "the approval names {relation}, but the live index belongs to {}",
+                    current.relation
+                ),
+            ));
+        }
+        if current.constraint_backed {
+            return Err(unsafe_index(
+                name,
+                "an approved removal cannot drop a constraint-backed index",
+            ));
+        }
+        plan.push(IndexOperation::Drop {
+            relation: (*relation).to_string(),
+            name: (*name).to_string(),
+            concurrent: existing_relations.contains(*relation),
+        });
+    }
+    Ok(plan)
 }
 
 async fn acquire_index_lock(client: &Client, timeout: &str) -> Result<(), SchemaError> {
@@ -315,13 +491,25 @@ async fn acquire_index_lock(client: &Client, timeout: &str) -> Result<(), Schema
     }
 }
 
+fn index_phase(error: SchemaError) -> SchemaError {
+    match error {
+        SchemaError::Postgres(error) => SchemaError::IndexPostgres(error),
+        other => other,
+    }
+}
+
 async fn apply_indexes(
     client: &mut Client,
     existing_relations: &std::collections::BTreeSet<String>,
     timeout: &str,
+    approved_removals: &[(&str, &str)],
 ) -> Result<(), SchemaError> {
-    acquire_index_lock(client, timeout).await?;
-    let applied = apply_indexes_locked(client, existing_relations).await;
+    acquire_index_lock(client, timeout)
+        .await
+        .map_err(index_phase)?;
+    let applied = apply_indexes_locked(client, existing_relations, approved_removals)
+        .await
+        .map_err(index_phase);
     let unlocked = client
         .execute(
             "SELECT pg_advisory_unlock(hashtext('erserver.ensure_schema_indexes'), 0)",
@@ -330,31 +518,66 @@ async fn apply_indexes(
         .await;
     match (applied, unlocked) {
         (Err(error), _) => Err(error),
-        (Ok(()), Err(error)) => Err(error.into()),
+        (Ok(()), Err(error)) => Err(SchemaError::IndexPostgres(error)),
         (Ok(()), Ok(_)) => Ok(()),
     }
+}
+
+async fn record_index_statement(
+    client: &Client,
+    hash: &str,
+    relation: &str,
+    sql: &str,
+) -> Result<(), SchemaError> {
+    er_entities::schema_migration::create::record(
+        client,
+        &er_ids::new_v7(),
+        hash,
+        er_entity_diff::ledger_kind(true),
+        Some(&format!("public.{relation}")),
+        Some(sql),
+        &crate::schema::applied_by(),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn apply_indexes_locked(
     client: &mut Client,
     existing_relations: &std::collections::BTreeSet<String>,
+    approved_removals: &[(&str, &str)],
 ) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
+    let plan = postgres_index_plan(&live, existing_relations, approved_removals)?;
+    if plan.is_empty() {
+        return Ok(());
+    }
+    let hash = er_entity_diff::catalog_hash(&catalog, er_entity_spec::Store::Postgres);
     let mut ordinary = Vec::new();
-    for index in er_entities::schema::POSTGRES_INDEXES {
-        if existing_relations.contains(index.relation) {
-            client
-                .batch_execute(&concurrent_index_sql(index.sql))
-                .await?;
+    for operation in plan {
+        if operation.concurrent() {
+            let sql = operation.sql();
+            client.batch_execute(&sql).await?;
+            record_index_statement(client, &hash, operation.relation(), &sql).await?;
+            tracing::info!(
+                relation = operation.relation(),
+                index = operation.name(),
+                "an online control-plane index change was applied"
+            );
         } else {
-            ordinary.push(index.sql);
+            ordinary.push(operation);
         }
     }
     if ordinary.is_empty() {
         return Ok(());
     }
     let tx = client.transaction().await?;
-    for sql in ordinary {
-        tx.batch_execute(sql).await?;
+    for operation in ordinary {
+        let sql = operation.sql();
+        tx.batch_execute(&sql).await?;
+        record_index_statement(tx.client(), &hash, operation.relation(), &sql).await?;
     }
     tx.commit().await?;
     Ok(())
