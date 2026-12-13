@@ -186,7 +186,7 @@ fn every_dag_node_has_a_body() {
                 NodeKind::Control => (&control, "run_control_task"),
             };
             let routed = table.iter().any(|(kinds, task)| {
-                task == node.task_id && kinds.iter().any(|k| k == variant(kind))
+                node.task_id == task.as_str() && kinds.iter().any(|k| k == variant(kind))
             });
             if !routed {
                 missing.push(format!(

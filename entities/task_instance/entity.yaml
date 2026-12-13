@@ -65,12 +65,12 @@ columns:
     nullable: false
     default: "'all_succeeded'"
     accepted_values: [all_succeeded, all_terminal, any_failed]
-    description: "Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority."
+    description: "Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run."
   - name: upstream
     type: json
     nullable: false
     default: "'[]'::jsonb"
-    description: "Upstream task_ids, a UI projection of the compiled edges."
+    description: "Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph."
   - name: teardown
     type: boolean
     nullable: false

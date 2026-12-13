@@ -4262,7 +4262,7 @@ export interface components {
             started_at?: string | null;
             /** @description Lifecycle state (queued, dispatching, running, succeeded, failed, canceling, canceled). */
             state: string;
-            /** @description sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4). */
+            /** @description sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4). */
             structural_fingerprint?: string | null;
             /** @description Propagated trace context. */
             trace_context?: string | null;
@@ -6153,7 +6153,7 @@ export interface components {
              * @description Row updated.
              */
             updated_at: string;
-            /** @description Upstream task_ids, a UI projection of the compiled edges. */
+            /** @description Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph. */
             upstream: unknown;
         };
         /** @description Every try of every task of one job: the body of `GET …/jobs/{job_id}/tasks`. */

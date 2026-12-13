@@ -134,6 +134,7 @@ mod pg_narrative_enrich;
 mod pg_operational;
 mod pg_orgs;
 mod pg_param_types;
+mod pg_persisted_topology;
 mod pg_protect_master;
 mod pg_provision;
 mod pg_provision_nonsuperuser;

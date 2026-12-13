@@ -479,7 +479,7 @@ mod tests {
                 if node.kind != er_dag::NodeKind::Pod {
                     continue;
                 }
-                match route(kind, node.task_id) {
+                match route(kind, &node.task_id) {
                     None => unrouted.push(format!("{}/{}", kind.as_str(), node.task_id)),
                     Some(Route::Remote) => {
                         remote.push(format!("{}/{}", kind.as_str(), node.task_id));

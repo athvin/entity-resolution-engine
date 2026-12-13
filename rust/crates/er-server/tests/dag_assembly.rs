@@ -73,7 +73,7 @@ fn the_kind_vocabulary_matches_the_queue() {
 #[test]
 fn the_run_all_graph_matches_the_design() {
     let dag = dags::dag_for(JobKind::RunAllFull);
-    let names: Vec<&str> = dag.nodes.iter().map(|n| n.task_id).collect();
+    let names: Vec<&str> = dag.nodes.iter().map(|n| n.task_id.as_ref()).collect();
     assert_eq!(
         names,
         vec![

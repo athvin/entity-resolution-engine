@@ -2117,7 +2117,7 @@ columns:
     description: "Propagated trace context."
   - name: structural_fingerprint
     type: varchar
-    description: "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4)."
+    description: "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4)."
   - name: policy_hash
     type: varchar
     description: "sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged."
@@ -5757,12 +5757,12 @@ columns:
     nullable: false
     default: "'all_succeeded'"
     accepted_values: [all_succeeded, all_terminal, any_failed]
-    description: "Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority."
+    description: "Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run."
   - name: upstream
     type: json
     nullable: false
     default: "'[]'::jsonb"
-    description: "Upstream task_ids, a UI projection of the compiled edges."
+    description: "Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph."
   - name: teardown
     type: boolean
     nullable: false

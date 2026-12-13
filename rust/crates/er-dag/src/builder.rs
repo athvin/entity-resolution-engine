@@ -120,7 +120,7 @@ impl<S, C> DagBuilder<S, C> {
     pub fn then<T: Task<S>>(&mut self, deps: <T::Input as DepList>::Handles) -> Handle<T::Output> {
         let policy = T::policy();
         let id = self.push(Node {
-            task_id: T::NAME,
+            task_id: T::NAME.into(),
             version: T::VERSION,
             kind: NodeKind::Pod,
             input_names: <T::Input as DepList>::stable_names(),
@@ -146,7 +146,7 @@ impl<S, C> DagBuilder<S, C> {
     ) -> Handle<T::Output> {
         let policy = T::policy();
         let id = self.push(Node {
-            task_id: T::NAME,
+            task_id: T::NAME.into(),
             version: T::VERSION,
             kind: NodeKind::Control,
             input_names: <T::Input as DepList>::stable_names(),
@@ -174,7 +174,7 @@ impl<S, C> DagBuilder<S, C> {
     ) -> Handle<T::Output> {
         let policy = T::policy();
         let id = self.push(Node {
-            task_id: T::NAME,
+            task_id: T::NAME.into(),
             version: T::VERSION,
             kind: NodeKind::Pod,
             input_names: Vec::new(),
@@ -201,7 +201,7 @@ impl<S, C> DagBuilder<S, C> {
             for upstream in &node.upstream {
                 if upstream.builder_id != self.builder_id {
                     return Err(AssemblyError::ForeignUpstream {
-                        task_id: node.task_id,
+                        task_id: node.task_id.clone(),
                     });
                 }
             }

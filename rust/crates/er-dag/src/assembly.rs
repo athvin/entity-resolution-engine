@@ -2,6 +2,7 @@
 //! built graph, plus the two fingerprints. A problem here is a refusal to
 //! start, not a log line.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use sha2::{Digest, Sha256};
@@ -12,7 +13,7 @@ use crate::policy::{ClassRule, NodePolicy, ResourceClass, TriggerRule};
 /// One registered node's compile-time metadata.
 #[derive(Debug, Clone)]
 pub struct Node {
-    pub task_id: &'static str,
+    pub task_id: Cow<'static, str>,
     pub version: u32,
     pub kind: NodeKind,
     pub input_names: Vec<&'static str>,
@@ -30,18 +31,18 @@ pub enum AssemblyError {
     #[error("the graph is empty")]
     Empty,
     #[error("duplicate task name {task_id}")]
-    DuplicateTaskName { task_id: &'static str },
+    DuplicateTaskName { task_id: Cow<'static, str> },
     #[error("task {task_id} has an upstream node from another builder")]
-    ForeignUpstream { task_id: &'static str },
+    ForeignUpstream { task_id: Cow<'static, str> },
     #[error("task {task_id} has upstream index {upstream} that is not an earlier node")]
     InvalidUpstream {
-        task_id: &'static str,
+        task_id: Cow<'static, str>,
         upstream: usize,
     },
     #[error("teardown task {task_id} has data inputs")]
-    TeardownWithInputs { task_id: &'static str },
+    TeardownWithInputs { task_id: Cow<'static, str> },
     #[error("task {task_id} escalates on OOM from a fixed L class, which has no next class")]
-    EscalateOnFixedL { task_id: &'static str },
+    EscalateOnFixedL { task_id: Cow<'static, str> },
     #[error("segment {segment} is not contiguous in topological order")]
     SegmentNotContiguous { segment: &'static str },
     #[error("segment {segment} spans two classes")]
@@ -49,7 +50,10 @@ pub enum AssemblyError {
     #[error(
         "lake-writing tasks {a} and {b} have no path between them: two concurrent writers of one tenant lake"
     )]
-    UnorderedLakeWriters { a: &'static str, b: &'static str },
+    UnorderedLakeWriters {
+        a: Cow<'static, str>,
+        b: Cow<'static, str>,
+    },
 }
 
 /// An assembled, validated DAG. Node index == topological `seq` (handles only
@@ -183,19 +187,25 @@ pub fn assemble(name: String, nodes: Vec<Node>) -> Result<Dag, AssemblyError> {
         for upstream in &n.upstream {
             if upstream.index() >= index {
                 return Err(AssemblyError::InvalidUpstream {
-                    task_id: n.task_id,
+                    task_id: n.task_id.clone(),
                     upstream: upstream.index(),
                 });
             }
         }
-        if !seen.insert(n.task_id) {
-            return Err(AssemblyError::DuplicateTaskName { task_id: n.task_id });
+        if !seen.insert(n.task_id.clone()) {
+            return Err(AssemblyError::DuplicateTaskName {
+                task_id: n.task_id.clone(),
+            });
         }
         if n.teardown && !n.input_names.is_empty() {
-            return Err(AssemblyError::TeardownWithInputs { task_id: n.task_id });
+            return Err(AssemblyError::TeardownWithInputs {
+                task_id: n.task_id.clone(),
+            });
         }
         if n.policy.escalate_on_oom && n.policy.class == ClassRule::Fixed(ResourceClass::L) {
-            return Err(AssemblyError::EscalateOnFixedL { task_id: n.task_id });
+            return Err(AssemblyError::EscalateOnFixedL {
+                task_id: n.task_id.clone(),
+            });
         }
     }
 
@@ -243,8 +253,8 @@ pub fn assemble(name: String, nodes: Vec<Node>) -> Result<Dag, AssemblyError> {
         for &b in &writers[pos + 1..] {
             if !dag.reaches(a, b) && !dag.reaches(b, a) {
                 return Err(AssemblyError::UnorderedLakeWriters {
-                    a: dag.nodes[a].task_id,
-                    b: dag.nodes[b].task_id,
+                    a: dag.nodes[a].task_id.clone(),
+                    b: dag.nodes[b].task_id.clone(),
                 });
             }
         }

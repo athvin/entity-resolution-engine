@@ -771,7 +771,7 @@ async fn the_task_ledger_statements_hold_their_contracts() {
     assert_eq!(actions.len(), 6);
     for (idx, action) in &actions[..5] {
         assert_eq!(*action, PassAction::Propagate(TaskState::UpstreamFailed));
-        let target = taskpg::attempt_id(&job.id, dag.nodes[*idx].task_id, 1);
+        let target = taskpg::attempt_id(&job.id, &dag.nodes[*idx].task_id, 1);
         let done =
             er_entities::task_instance::update::propagate(&client, "upstream_failed", &target, 0)
                 .await

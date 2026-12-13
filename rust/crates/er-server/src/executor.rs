@@ -381,10 +381,6 @@ impl Executor {
 
     #[expect(clippy::too_many_lines, reason = "one transaction, §5.3's whole pass")]
     async fn readiness_for(&mut self, job: &Job) -> Result<bool, tokio_postgres::Error> {
-        let Some(kind) = JobKind::parse(&job.kind) else {
-            return Ok(false);
-        };
-        let dag = dags::dag_for(kind);
         let tx = self.client.transaction().await?;
         let Some(locked) = er_entities::job::read::lock(&tx, &job.id)
             .await?
@@ -395,6 +391,10 @@ impl Executor {
         };
         let clear_number = locked.clear_number.unwrap_or(0);
         let rows = er_entities::task_instance::read::by_job(&tx, &job.org_id, &job.id).await?;
+        let Some(dag) = taskpg::dag_from_rows(&locked, &rows) else {
+            tracing::warn!(er.job_id = %job.id, "the persisted task topology is invalid");
+            return Ok(false);
+        };
         let live: BTreeMap<&str, &TaskInstance> = rows
             .iter()
             .filter(|r| r.live == Some(true))
@@ -404,7 +404,7 @@ impl Executor {
             .nodes
             .iter()
             .map(|n| {
-                live.get(n.task_id)
+                live.get(n.task_id.as_ref())
                     .and_then(|r| TaskState::parse(&r.state))
                     .unwrap_or(TaskState::None)
             })
@@ -414,7 +414,7 @@ impl Executor {
         let mut worked = !actions.is_empty();
         for (idx, action) in actions {
             let node = &dag.nodes[idx];
-            let Some(row) = live.get(node.task_id) else {
+            let Some(row) = live.get(node.task_id.as_ref()) else {
                 continue;
             };
             match action {
@@ -1502,7 +1502,7 @@ fn failure_text(
 ) -> (Option<String>, Option<String>) {
     for (idx, state) in states.iter().enumerate() {
         if state.class() == er_dag::StateClass::FailureLike
-            && let Some(row) = live.get(dag.nodes[idx].task_id)
+            && let Some(row) = live.get(dag.nodes[idx].task_id.as_ref())
         {
             return (
                 row.error_class.clone().or_else(|| Some("internal".into())),
@@ -1567,7 +1567,7 @@ fn compose_input(
         .upstream
         .iter()
         .map(|u| {
-            live.get(dag.nodes[u.index()].task_id)
+            live.get(dag.nodes[u.index()].task_id.as_ref())
                 .and_then(|r| r.output.clone())
                 .unwrap_or(Value::Null)
         })
@@ -1578,7 +1578,10 @@ fn compose_input(
             .nodes
             .iter()
             .filter(|n| !n.teardown)
-            .filter_map(|n| live.get(n.task_id).map(|r| (n.task_id, r.state.as_str())))
+            .filter_map(|n| {
+                live.get(n.task_id.as_ref())
+                    .map(|r| (n.task_id.as_ref(), r.state.as_str()))
+            })
             .collect();
         input["leaves"] = serde_json::to_value(leaves).unwrap_or(Value::Null);
     }

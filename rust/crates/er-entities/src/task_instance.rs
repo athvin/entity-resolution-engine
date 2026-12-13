@@ -31,10 +31,10 @@ pub struct TaskInstance {
     /// Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row.
     #[serde(deserialize_with = "deserialize_task_instance_state")]
     pub state: String,
-    /// Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority.
+    /// Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run.
     #[serde(deserialize_with = "deserialize_task_instance_trigger_rule")]
     pub trigger_rule: String,
-    /// Upstream task_ids, a UI projection of the compiled edges.
+    /// Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph.
     pub upstream: ::serde_json::Value,
     /// Claimable while the job is canceling (finish).
     pub teardown: bool,
@@ -143,11 +143,11 @@ pub struct TaskInstanceWire {
     #[serde(deserialize_with = "deserialize_task_instance_state")]
     #[schema(schema_with = task_instance_state_schema)]
     pub state: String,
-    /// Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority.
+    /// Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run.
     #[serde(deserialize_with = "deserialize_task_instance_trigger_rule")]
     #[schema(schema_with = task_instance_trigger_rule_schema)]
     pub trigger_rule: String,
-    /// Upstream task_ids, a UI projection of the compiled edges.
+    /// Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph.
     pub upstream: ::serde_json::Value,
     /// Claimable while the job is canceling (finish).
     pub teardown: bool,
