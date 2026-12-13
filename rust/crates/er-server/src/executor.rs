@@ -216,6 +216,9 @@ impl ExecutorConfig {
         let Some(digest) = digest else {
             return Some(self.template_for(class));
         };
+        if self.image_digest.as_deref() == Some(digest) {
+            return Some(self.template_for(class));
+        }
         self.digest_templates.get(digest).map(|templates| {
             templates
                 .class_templates
@@ -810,6 +813,22 @@ impl Executor {
             .node_by_task_id(&row.task_id)
             .and_then(|(_, n)| n.policy.timeout_secs)
             .unwrap_or(class_default_timeout(row.resource_class.as_deref()));
+        let planned = pg::get_job(&self.client, &row.org_id, &row.job_id)
+            .await
+            .map_err(|e| format!("read planning job: {}", crate::errfmt::chain(&e)))?
+            .ok_or_else(|| format!("row {} has no planning job", row.id))?;
+        let template = self
+            .cfg
+            .template_for_digest(
+                &row.resource_class.clone().unwrap_or_else(|| "M".into()),
+                planned.image_digest.as_deref(),
+            )
+            .ok_or_else(|| {
+                format!(
+                    "no template retained for planning digest {}",
+                    planned.image_digest.as_deref().unwrap_or("<tag>")
+                )
+            })?;
         let attempt = er_k8s::RenderAttempt {
             job_name: job_name.clone(),
             task_instance_id: row.id.clone(),
@@ -818,8 +837,14 @@ impl Executor {
             try_number: row.try_number,
             resource_class: row.resource_class.clone().unwrap_or_else(|| "M".into()),
             owner_epoch: self.epoch.clone(),
-            structural_fingerprint: dag.structural_fingerprint.clone(),
-            policy_hash: dag.policy_hash.clone(),
+            structural_fingerprint: planned
+                .structural_fingerprint
+                .clone()
+                .unwrap_or_else(|| dag.structural_fingerprint.clone()),
+            policy_hash: planned
+                .policy_hash
+                .clone()
+                .unwrap_or_else(|| dag.policy_hash.clone()),
             active_deadline_seconds: i64::try_from(timeout).unwrap_or(21_600),
             through_task: row.task_id.clone(),
             // Already carried on the job/task rows "so a deploy mid-run is
@@ -828,11 +853,14 @@ impl Executor {
             // install pins a tag: the template's placeholder must always
             // substitute, because any surviving `${ER_` is a launch-time
             // refusal.
-            image_digest: self.cfg.image_digest.clone().unwrap_or_default(),
+            image_digest: planned
+                .image_digest
+                .clone()
+                .or_else(|| self.cfg.image_digest.clone())
+                .unwrap_or_default(),
         };
-        let mut manifest =
-            er_k8s::render_job(self.cfg.template_for(&attempt.resource_class), &attempt)
-                .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
+        let mut manifest = er_k8s::render_job(template, &attempt)
+            .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
         // The claimed task row is authoritative. Neither the request params
         // nor the tenant's lake env may choose a Kubernetes/AWS identity.
         let service_account = runner_service_account(&row.org_id, &self.cfg.runner_orgs);
@@ -1823,9 +1851,13 @@ mod class_template_tests {
             )]
             .into_iter()
             .collect(),
-            image_digest: None,
+            image_digest: Some("sha256:current".into()),
             runner_orgs: BTreeSet::new(),
         };
+        assert_eq!(
+            cfg.template_for_digest("M", Some("sha256:current")),
+            Some("current-default")
+        );
         assert_eq!(
             cfg.template_for_digest("L", Some("sha256:old")),
             Some("old-L")

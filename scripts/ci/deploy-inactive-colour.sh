@@ -36,8 +36,10 @@ for digest in "$NEW_API" "$NEW_WEB" "$NEW_WORKSPACE_ASSETS"; do
 	esac
 done
 
+retained="$(bash scripts/ci/deploy-preflight-images.sh)"
 args=(
 	--namespace "$CI_NAMESPACE" --set "developer=$CI_NAMESPACE"
+	--set "executor.retainedDigests={$retained}"
 	--set "images.migrator.digest=$NEW_API"
 	--set "images.web.digest=$NEW_WEB"
 	--set "efs.fileSystemId=$FS"

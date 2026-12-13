@@ -92,6 +92,8 @@ spec:
             # launched as S (#649).
             - name: ER_TASK_TEMPLATE_DIR
               value: /etc/er/task-template
+            - name: ER_TASK_TEMPLATE_HISTORY_DIR
+              value: /etc/er/task-templates
             - name: ER_NAMESPACE
               valueFrom:
                 fieldRef:
@@ -117,6 +119,11 @@ spec:
             - name: task-template
               mountPath: /etc/er/task-template
               readOnly: true
+            {{- range $digest := .Values.executor.retainedDigests }}
+            - name: task-template-{{ $digest }}
+              mountPath: /etc/er/task-templates/{{ $digest }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: er-efs
           persistentVolumeClaim:
@@ -127,3 +134,8 @@ spec:
         - name: task-template
           configMap:
             name: er-task-template
+        {{- range $digest := .Values.executor.retainedDigests }}
+        - name: task-template-{{ $digest }}
+          configMap:
+            name: er-task-template-{{ $digest }}
+        {{- end }}

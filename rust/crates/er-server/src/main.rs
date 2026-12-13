@@ -98,6 +98,7 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
         return er_server::dispatcher_bin::run().await;
     }
     match args.get(1).map(String::as_str) {
+        Some("active-image-digests") => return active_image_digests(&args[2..]).await,
         Some("migrate") => return migrate(&args[2..]).await,
         Some("migrate-contract") => return migrate_contract(&args[2..]).await,
         Some("migrate-web") => {
@@ -224,6 +225,28 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
 
 fn optional_addr(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// `er-server active-image-digests`: distinct planning digests referenced by
+/// active jobs, one per line for deploy preflight and template retention.
+async fn active_image_digests(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    if !args.is_empty() {
+        return Err("active-image-digests takes no arguments".into());
+    }
+    let dsn = std::env::var("ER_PG_DSN").map_err(|_| "ER_PG_DSN is required")?;
+    let client = er_server::pg::connect(&dsn).await?;
+    let mut digests = std::collections::BTreeSet::new();
+    for state in ["dispatching", "running", "canceling"] {
+        for job in er_entities::job::read::list(&client, None, None, Some(state), 1000).await? {
+            if let Some(digest) = job.image_digest {
+                digests.insert(digest);
+            }
+        }
+    }
+    for digest in digests {
+        println!("{digest}");
+    }
+    Ok(())
 }
 
 /// `er-server migrate [--plan [--json]] [--expect-additive]`: the control-plane

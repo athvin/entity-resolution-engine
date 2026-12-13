@@ -288,6 +288,9 @@ dispatcher:
 # The Kubernetes executor (batch-orchestration-design §6): one Job per task
 # attempt, rendered by the dispatcher from the mounted task template.
 executor:
+  # Planning digests with active jobs. Deploy fills this before rendering so
+  # every accepted task template remains mounted while its run is in flight.
+  retainedDigests: []
   # Launch gate (§7.2): queued|running pod rows across orgs. Three since the
   # Standard vCPU quotas were granted at 64 (both On-Demand L-1216C47A and Spot
   # L-34B43A08, verified against the account rather than assumed — an earlier
