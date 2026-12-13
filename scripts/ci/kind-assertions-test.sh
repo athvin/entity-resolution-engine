@@ -220,10 +220,10 @@ else
 fi
 
 # ---- phase 6b: the restart onto a foreign fingerprint (#1579) ---------------
-# Today this block FAILS on every real run (build_skew, #1590) and known_gap
-# logs it. The day it passes, known_gap fails the probe so the wrapper gets
-# deleted. Both directions depend on the block telling a run that survived
-# from one that did not, so each branch is mutated here.
+# Since #1590 landed this block is a strict assertion (#2075): a run killed by
+# build_skew, a relaunch, or an unsettled live task fails the probe. That only
+# guards anything if the block tells a run that survived from one that did
+# not, so each branch is mutated here.
 if python3 - "$PROBE" "$tmp" <<'PY'
 import json, os, re, subprocess, sys
 
