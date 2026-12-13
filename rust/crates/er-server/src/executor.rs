@@ -660,6 +660,42 @@ impl Executor {
                 }
                 _ => (Value::Null, None, None),
             };
+        let current = dags::dag_for(kind);
+        if job.as_ref().is_some_and(|job| {
+            job.structural_fingerprint.as_deref() != Some(current.structural_fingerprint.as_str())
+        }) {
+            let job = job.unwrap();
+            let _ = taskpg::fail_or_retry_task(
+                &mut self.client,
+                &row.id,
+                &taskpg::TaskFailure {
+                    terminal_state: "failed",
+                    retryable: false,
+                    escalate: false,
+                    exit_code: None,
+                    termination_reason: Some("build_skew"),
+                    error_class: Some("internal"),
+                    error_detail: Some(
+                        "the control task's accepted graph is not implemented by this build",
+                    ),
+                    k8s_job_name: None,
+                    backoff: taskpg::CONTROL_BACKOFF,
+                },
+            )
+            .await;
+            let _ = pg::enqueue(
+                &self.client,
+                &job.org_id,
+                job.dataset_id.as_deref(),
+                &job.kind,
+                job.priority,
+                None,
+                Some(&job.params),
+                pg::Provenance::actor(job.created_by.as_deref().unwrap_or("dispatcher")),
+            )
+            .await;
+            return;
+        }
         let ready = match job {
             Some(job) => crate::source_activation::bind_configuration(
                 &self.client,

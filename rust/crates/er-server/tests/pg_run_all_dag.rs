@@ -88,7 +88,7 @@ async fn lake_maintain_runs_end_to_end_through_the_executor() {
         template: er_k8s::manifest::REFERENCE_TEMPLATE.to_string(),
         class_templates: std::collections::BTreeMap::default(),
         runner_orgs: [org_id.clone()].into_iter().collect(),
-        digest_templates: Default::default(),
+        digest_templates: std::collections::BTreeMap::default(),
         image_digest: Some("sha256:test".into()),
     };
     let mut executor = Executor::connect(&dsn, Arc::clone(&api) as Arc<dyn er_k8s::PodApi>, cfg)

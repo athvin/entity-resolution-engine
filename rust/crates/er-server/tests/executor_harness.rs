@@ -126,7 +126,7 @@ impl Harness {
             in_flight_cap: 2,
             template: er_k8s::manifest::REFERENCE_TEMPLATE.to_string(),
             class_templates: std::collections::BTreeMap::default(),
-            digest_templates: Default::default(),
+            digest_templates: std::collections::BTreeMap::default(),
             image_digest: None,
             runner_orgs: std::collections::BTreeSet::new(),
         };

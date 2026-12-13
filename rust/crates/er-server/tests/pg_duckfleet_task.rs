@@ -236,7 +236,7 @@ async fn account_golden_runs_remotely_through_the_normal_job_lifecycle() {
             template,
             class_templates: std::collections::BTreeMap::default(),
             runner_orgs: [org.clone()].into_iter().collect(),
-            digest_templates: Default::default(),
+            digest_templates: std::collections::BTreeMap::default(),
             image_digest: None,
         },
     )
