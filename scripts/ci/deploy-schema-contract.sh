@@ -10,13 +10,16 @@ set -euo pipefail
 : "${TARGET:?TARGET must name the newly serving colour}"
 : "${EXPECTED_IMAGE:?EXPECTED_IMAGE must name the new API digest}"
 
-pods="$(kubectl -n "$CI_NAMESPACE" get pods -o json)"
-PODS_JSON="$pods" EXPECTED_IMAGE="$EXPECTED_IMAGE" TARGET="$TARGET" python3 - <<'PY'
+pods_file=$(mktemp)
+trap 'rm -f "$pods_file"' EXIT
+kubectl -n "$CI_NAMESPACE" get pods -o json > "$pods_file"
+PODS_FILE="$pods_file" EXPECTED_IMAGE="$EXPECTED_IMAGE" TARGET="$TARGET" python3 - <<'PY'
 import json
 import os
 import sys
 
-pods = json.loads(os.environ["PODS_JSON"]).get("items", [])
+with open(os.environ["PODS_FILE"]) as stream:
+    pods = json.load(stream).get("items", [])
 expected = os.environ["EXPECTED_IMAGE"]
 target = os.environ["TARGET"]
 selected = {"web": [], "dispatcher": []}
