@@ -116,7 +116,10 @@ async fn resume_creates_a_new_planning_job() {
         )
         .await
         .unwrap();
-    assert!(pg::resume_job(&client, &org_id, &queued.id).await.unwrap());
+    let replacement = pg::resume_job(&client, &org_id, &queued.id)
+        .await
+        .unwrap()
+        .unwrap();
 
     let original = pg::get_job(&client, &org_id, &queued.id)
         .await
@@ -127,6 +130,7 @@ async fn resume_creates_a_new_planning_job() {
         .await
         .unwrap();
     let fresh = jobs.iter().find(|job| job.id != queued.id).unwrap();
+    assert_eq!(fresh.id, replacement);
     assert_eq!(fresh.state, "queued");
     assert_eq!(fresh.params, queued.params);
     assert_eq!(fresh.structural_fingerprint, None);

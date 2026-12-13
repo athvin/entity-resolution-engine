@@ -924,7 +924,7 @@ pub async fn mark(client: &impl GenericClient, job_id: &str, state: &str) -> Res
 
 /// Enqueue a fresh planning attempt for a failed/canceled job. The terminal
 /// row and its accepted graph stay historical; the new job is planned by the
-/// current dispatcher. Returns `true` iff the terminal row was resumable.
+/// current dispatcher. Returns the replacement id iff the terminal row was resumable.
 ///
 /// # Errors
 /// Propagates the read or enqueue error.
@@ -932,18 +932,18 @@ pub async fn resume_job(
     client: &impl GenericClient,
     org_id: &str,
     job_id: &str,
-) -> Result<bool, PgError> {
+) -> Result<Option<String>, PgError> {
     let Some(job) = er_entities::job::read::by_id(client, org_id, job_id)
         .await?
         .into_iter()
         .next()
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if !matches!(job.state.as_str(), "failed" | "canceled") {
-        return Ok(false);
+        return Ok(None);
     }
-    enqueue(
+    let replacement = enqueue(
         client,
         &job.org_id,
         job.dataset_id.as_deref(),
@@ -954,7 +954,7 @@ pub async fn resume_job(
         Provenance::actor(job.created_by.as_deref().unwrap_or("operator")),
     )
     .await?;
-    Ok(true)
+    Ok(Some(replacement.id))
 }
 
 /// One job by id scoped to an org (`None` if absent / another org's).

@@ -6461,7 +6461,7 @@ struct TaskList {
     tasks: Vec<er_entities::task_instance::TaskInstanceWire>,
 }
 
-/// A resumed job, requeued: the body of `POST …/jobs/{job_id}/resume`.
+/// A fresh planning job accepted for a resume: the body of `POST …/jobs/{job_id}/resume`.
 #[derive(Serialize, utoipa::ToSchema)]
 struct ResumeAccepted {
     job_id: String,
@@ -6786,38 +6786,38 @@ async fn resume_job_with_audit(
         Some(audit) => {
             async {
                 let tx = client.transaction().await?;
-                let updated = pg::resume_job(&tx, &org_row.id, &job_id).await?;
-                if updated {
+                let replacement = pg::resume_job(&tx, &org_row.id, &job_id).await?;
+                if replacement.is_some() {
                     audit.record(&tx).await?;
                     tx.commit().await?;
                 }
-                Ok::<_, tokio_postgres::Error>(updated)
+                Ok::<_, tokio_postgres::Error>(replacement)
             }
             .await
         }
         None => pg::resume_job(&client, &org_row.id, &job_id).await,
     };
     match update {
-        Ok(true) => {
+        Ok(Some(replacement_id)) => {
             let _ = pg::audit(
                 &client,
                 &principal.actor,
                 Some(&org),
                 None,
                 "job.resume",
-                &json!({ "job_id": job_id }),
+                &json!({ "job_id": job_id, "replacement_job_id": replacement_id }),
             )
             .await;
             (
                 StatusCode::OK,
                 Json(ResumeAccepted {
-                    job_id,
+                    job_id: replacement_id,
                     state: "queued",
                 }),
             )
                 .into_response()
         }
-        Ok(false) => detail_err(
+        Ok(None) => detail_err(
             StatusCode::CONFLICT,
             "job is not resumable (not failed or canceled)",
         ),
