@@ -67,13 +67,13 @@ class Cutover:
                          'app.kubernetes.io/name=web-api,'
                          'app.kubernetes.io/instance=er-platform,'
                          f'er.dupezero.com/color={color}')['items']
-        if not pods or any(p.get('metadata', {}).get('deletionTimestamp') or
-                           p['status'].get('phase') != 'Running' or
-                           not any(c['type'] == 'Ready' and c['status'] == 'True'
-                                   for c in p['status'].get('conditions', [])) or
-                           not p['status'].get('podIP') for p in pods):
+        active = [p for p in pods if not p.get('metadata', {}).get('deletionTimestamp')]
+        if not active or any(p['status'].get('phase') != 'Running' or
+                             not any(c['type'] == 'Ready' and c['status'] == 'True'
+                                     for c in p['status'].get('conditions', [])) or
+                             not p['status'].get('podIP') for p in active):
             raise RuntimeError(f'{color} must have ready, non-terminating pods')
-        return {p['status']['podIP'] for p in pods}
+        return {p['status']['podIP'] for p in active}
 
     def targets(self, group, port):
         response = json.loads(command(['aws', 'elbv2', 'describe-target-health',
