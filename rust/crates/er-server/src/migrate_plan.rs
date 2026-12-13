@@ -30,15 +30,14 @@
 //! This reads the catalog compiled into the image, which is also the only
 //! catalog whose answer is relevant.
 //!
-//! ## What the plan does not cover, stated because it is a real limit
+//! ## The complete footprint
 //!
-//! The named fixups (`crate::fixups`). They exist precisely to perform what the
-//! declarative reconciler refuses — `0003_per_dataset_locks` drops indexes and a
-//! constraint — so the planner cannot see them and a verdict of `additive` is a
-//! statement about the DIFF, not about everything the boot will execute. That is
-//! the intended division: a fixup is a named, reviewed, ledgered step whose
-//! safety is argued in its own doc comment, while the diff is the part generated
-//! from `entities/` that nobody reads line by line.
+//! `pg::complete_migration_plan` adds constraints, online indexes, history
+//! companions, unapplied named fixups and deferred-constraint validation to the
+//! catalog diff, ordered by the phase in which each operation is legal.
+//! `--expect-additive` refuses a breaking diff or a non-additive pre-cutover
+//! mutation. Contract fixups and their validation remain visible in the manifest
+//! but are evaluated after old workers retire, not refused during expand.
 
 use er_entity_diff::{MigrationPlan, Severity};
 use er_entity_spec::Store;
@@ -93,7 +92,11 @@ impl Verdict {
 /// between two shapes.
 #[must_use]
 pub fn verdict(plan: &MigrationPlan) -> Verdict {
-    if !plan.breaking.is_empty() {
+    if !plan.breaking.is_empty()
+        || plan.mutations.iter().any(|mutation| {
+            !mutation.additive && mutation.phase != er_entity_diff::MutationPhase::Contract
+        })
+    {
         Verdict::Breaking
     } else if plan.statements.is_empty() {
         Verdict::Current
@@ -117,6 +120,13 @@ pub fn as_json(plan: &MigrationPlan, catalog_hash: &str) -> Value {
         "statements": plan.statements.iter().map(|s| json!({
             "relation": s.relation,
             "sql": s.sql,
+        })).collect::<Vec<_>>(),
+        "mutations": plan.mutations.iter().map(|mutation| json!({
+            "phase": mutation.phase.as_str(),
+            "kind": mutation.kind.as_str(),
+            "relation": mutation.relation,
+            "sql": mutation.sql,
+            "additive": mutation.additive,
         })).collect::<Vec<_>>(),
         "breaking": plan.breaking.iter().map(render_diff).collect::<Vec<_>>(),
         "ahead": plan.ahead.iter().map(render_diff).collect::<Vec<_>>(),
@@ -168,6 +178,24 @@ pub fn render(plan: &MigrationPlan, catalog_hash: &str) -> String {
                 "  {}: {}",
                 statement.relation,
                 one_line(&statement.sql)
+            );
+        }
+    }
+    if !plan.mutations.is_empty() {
+        let _ = writeln!(out, "\nOrdered mutation manifest:");
+        for mutation in &plan.mutations {
+            let _ = writeln!(
+                out,
+                "  {} {} {}: {}{}",
+                mutation.phase.as_str(),
+                mutation.kind.as_str(),
+                mutation.relation,
+                one_line(&mutation.sql),
+                if mutation.additive {
+                    ""
+                } else {
+                    " (non-additive)"
+                }
             );
         }
     }
@@ -285,7 +313,7 @@ pub fn parse_migrate_args(args: &[String]) -> Result<MigrateArgs, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use er_entity_diff::{DiffItem, Planned};
+    use er_entity_diff::{DiffItem, Mutation, MutationKind, MutationPhase, Planned};
 
     fn plan(
         statements: Vec<Planned>,
@@ -296,6 +324,7 @@ mod tests {
             statements,
             breaking,
             ahead,
+            mutations: Vec::new(),
         }
     }
 
@@ -327,6 +356,40 @@ mod tests {
             Verdict::Additive
         );
         assert_eq!(Verdict::Additive.exit_code(), 0);
+    }
+
+    fn mutation(phase: MutationPhase, additive: bool) -> Mutation {
+        Mutation {
+            phase,
+            kind: MutationKind::Fixup,
+            relation: "public.jobs".into(),
+            sql: "-- fixup: planted".into(),
+            additive,
+        }
+    }
+
+    #[test]
+    fn a_non_additive_pre_cutover_fixup_is_breaking() {
+        let mut plan = plan(vec![], vec![], vec![]);
+        plan.mutations
+            .push(mutation(MutationPhase::AfterReconcile, false));
+        assert_eq!(verdict(&plan), Verdict::Breaking);
+        let json = as_json(&plan, "hash");
+        assert_eq!(json["mutations"][0]["phase"], "after-reconcile");
+        assert_eq!(json["mutations"][0]["additive"], false);
+        assert!(render(&plan, "hash").contains("Ordered mutation manifest"));
+    }
+
+    #[test]
+    fn contract_mutations_are_outside_the_pre_cutover_refusal() {
+        let mut plan = plan(vec![], vec![], vec![]);
+        plan.mutations
+            .push(mutation(MutationPhase::Contract, false));
+        assert_eq!(verdict(&plan), Verdict::Current);
+        assert_eq!(
+            as_json(&plan, "hash")["mutations"][0]["phase"],
+            "post-retire-contract"
+        );
     }
 
     #[test]

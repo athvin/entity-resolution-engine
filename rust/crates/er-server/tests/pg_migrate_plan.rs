@@ -46,12 +46,7 @@ fn migrate(dsn: &str, args: &[&str]) -> std::process::Output {
 
 /// The planner over the live store, as `er-server migrate --plan` runs it.
 async fn plan_now(client: &tokio_postgres::Client) -> er_entity_diff::MigrationPlan {
-    let catalog = er_entities::catalog::catalog();
-    let relations = er_entity_diff::postgres_relations(&catalog);
-    let live = er_entity_diff::read_postgres_schema(client, &relations)
-        .await
-        .expect("reading the live schema");
-    er_entity_diff::plan_postgres_migration(&catalog, &live)
+    pg::complete_migration_plan(client).await.unwrap()
 }
 
 async fn table_exists(client: &tokio_postgres::Client, name: &str) -> bool {
@@ -85,6 +80,22 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
         "an empty store has statements to apply"
     );
     assert!(plan.breaking.is_empty(), "a fresh store is never breaking");
+    for kind in [
+        er_entity_diff::MutationKind::Companion,
+        er_entity_diff::MutationKind::Index,
+        er_entity_diff::MutationKind::Fixup,
+        er_entity_diff::MutationKind::Validation,
+    ] {
+        assert!(
+            plan.mutations.iter().any(|mutation| mutation.kind == kind),
+            "the complete manifest is missing {kind:?}"
+        );
+    }
+    assert!(
+        plan.mutations
+            .windows(2)
+            .all(|pair| pair[0].phase <= pair[1].phase)
+    );
     let tables: i64 = client
         .query_one(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'",
@@ -97,7 +108,19 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
 
     // ---- phase 2: applied, it plans as current -----------------------------
     pg::ensure_schema(&mut client).await.unwrap();
-    assert_eq!(verdict(&plan_now(&client).await), Verdict::Current);
+    let current = plan_now(&client).await;
+    assert_eq!(verdict(&current), Verdict::Current);
+    assert!(
+        current.mutations.iter().all(|mutation| mutation.additive
+            || mutation.phase == er_entity_diff::MutationPhase::Contract)
+    );
+    assert!(
+        !current.mutations.iter().any(|mutation| {
+            mutation.kind == er_entity_diff::MutationKind::Fixup
+                && mutation.phase != er_entity_diff::MutationPhase::Contract
+        }),
+        "applied safe fixups must not reappear as pending work"
+    );
 
     // ---- phase 3: a retype is breaking, and an extra column is not ---------
     //

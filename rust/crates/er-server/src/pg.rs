@@ -469,6 +469,119 @@ fn postgres_index_plan(
     Ok(plan)
 }
 
+/// The complete ordered deployment footprint, not only the catalog column diff.
+pub async fn complete_migration_plan(
+    client: &Client,
+) -> Result<er_entity_diff::MigrationPlan, SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
+    let existing_relations = live.columns.keys().cloned().collect();
+    let indexes = postgres_index_plan(&live, &existing_relations, &[])?;
+    let mut plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
+    let mut mutations = Vec::new();
+
+    for entity in catalog.for_store(er_entity_spec::Store::Postgres) {
+        let columns = live.columns.get(&entity.relation);
+        for column in &entity.columns {
+            let column_present = columns.is_some_and(|columns| {
+                columns
+                    .iter()
+                    .any(|live_column| live_column.name == column.name)
+            });
+            for (contype, required) in [
+                ("c", column.accepted_values.is_some()),
+                ("f", column.references.is_some()),
+            ] {
+                if !required
+                    || live.constraints.contains(&(
+                        entity.relation.clone(),
+                        column.name.clone(),
+                        contype.to_string(),
+                    ))
+                {
+                    continue;
+                }
+                mutations.push(er_entity_diff::Mutation {
+                    phase: if column_present {
+                        er_entity_diff::MutationPhase::BeforeReconcile
+                    } else {
+                        er_entity_diff::MutationPhase::AfterReconcile
+                    },
+                    kind: er_entity_diff::MutationKind::Constraint,
+                    relation: format!("public.{}.{}", entity.relation, column.name),
+                    sql: format!("-- add {contype} constraint"),
+                    additive: true,
+                });
+            }
+        }
+    }
+    mutations.extend(
+        crate::fixups::manifest_entries(
+            client,
+            crate::fixups::Phase::BeforeReconcile,
+            false,
+            live.columns.contains_key("fixups"),
+        )
+        .await?,
+    );
+    for statement in &plan.statements {
+        mutations.push(er_entity_diff::Mutation {
+            phase: er_entity_diff::MutationPhase::Reconcile,
+            kind: if statement.relation.contains("history") {
+                er_entity_diff::MutationKind::Companion
+            } else {
+                er_entity_diff::MutationKind::Column
+            },
+            relation: statement.relation.clone(),
+            sql: statement.sql.clone(),
+            additive: true,
+        });
+    }
+    mutations.extend(
+        crate::fixups::manifest_entries(
+            client,
+            crate::fixups::Phase::AfterReconcile,
+            false,
+            live.columns.contains_key("fixups"),
+        )
+        .await?,
+    );
+    for operation in indexes {
+        mutations.push(er_entity_diff::Mutation {
+            phase: er_entity_diff::MutationPhase::OnlineIndexes,
+            kind: er_entity_diff::MutationKind::Index,
+            relation: operation.relation().to_string(),
+            sql: operation.sql(),
+            additive: true,
+        });
+    }
+    for phase in [
+        crate::fixups::Phase::BeforeReconcile,
+        crate::fixups::Phase::AfterReconcile,
+    ] {
+        mutations.extend(
+            crate::fixups::manifest_entries(
+                client,
+                phase,
+                true,
+                live.columns.contains_key("fixups"),
+            )
+            .await?,
+        );
+    }
+    mutations.push(er_entity_diff::Mutation {
+        phase: er_entity_diff::MutationPhase::Contract,
+        kind: er_entity_diff::MutationKind::Validation,
+        relation: "public.constraints".into(),
+        sql: "-- validate deferred constraints".into(),
+        additive: false,
+    });
+    mutations.sort_by_key(|mutation| mutation.phase);
+    plan.mutations = mutations;
+    Ok(plan)
+}
+
 async fn acquire_index_lock(client: &Client, timeout: &str) -> Result<(), SchemaError> {
     let seconds: f64 = client
         .query_one(

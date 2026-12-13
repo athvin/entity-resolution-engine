@@ -13,7 +13,10 @@ mod reconcile;
 mod revision;
 
 pub use lake::{attach_lake, read_lake_columns};
-pub use migrate::{MigrationPlan, Planned, plan_migration, plan_postgres_migration};
+pub use migrate::{
+    MigrationPlan, Mutation, MutationKind, MutationPhase, Planned, plan_migration,
+    plan_postgres_migration,
+};
 pub use postgres::{
     LivePostgresIndex, normalize_postgres_index_definition, read_postgres_columns,
     read_postgres_schema,

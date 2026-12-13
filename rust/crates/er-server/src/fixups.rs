@@ -216,6 +216,45 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
     ),
 ];
 
+/// Unapplied named work for the complete deployment mutation manifest.
+pub(crate) async fn manifest_entries(
+    client: &Client,
+    phase: Phase,
+    contracts: bool,
+    ledger_exists: bool,
+) -> Result<Vec<er_entity_diff::Mutation>, SchemaError> {
+    let mut out = Vec::new();
+    for (name, declared_phase, kind) in FIXUPS {
+        let is_contract = !matches!(kind, Kind::Safe);
+        if *declared_phase != phase || is_contract != contracts {
+            continue;
+        }
+        if ledger_exists
+            && !er_entities::fixup::read::by_name(client, name)
+                .await?
+                .is_empty()
+        {
+            continue;
+        }
+        let mutation_phase = if is_contract {
+            er_entity_diff::MutationPhase::Contract
+        } else {
+            match phase {
+                Phase::BeforeReconcile => er_entity_diff::MutationPhase::BeforeReconcile,
+                Phase::AfterReconcile => er_entity_diff::MutationPhase::AfterReconcile,
+            }
+        };
+        out.push(er_entity_diff::Mutation {
+            phase: mutation_phase,
+            kind: er_entity_diff::MutationKind::Fixup,
+            relation: "public.fixups".into(),
+            sql: format!("-- fixup: {name}"),
+            additive: matches!(kind, Kind::Safe),
+        });
+    }
+    Ok(out)
+}
+
 /// May a contract fixup run, given the catalog versions this store has recorded?
 ///
 /// Pure, and separated from the query for that reason: the decision is the part
