@@ -103,6 +103,7 @@ mod pg_entity_links;
 mod pg_env_filter;
 mod pg_export_profile_acct_dag;
 mod pg_exports;
+mod pg_foreign_adoption;
 mod pg_golden_read;
 mod pg_golden_routes_acct;
 mod pg_history;

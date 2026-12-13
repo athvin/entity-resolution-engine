@@ -797,10 +797,6 @@ impl Executor {
                             .annotations
                             .get(er_k8s::manifest::TASK_INSTANCE_ANNOTATION)
                             .is_some_and(|id| id == &row.id)
-                            && found
-                                .annotations
-                                .get(er_k8s::manifest::FINGERPRINT_ANNOTATION)
-                                .is_some_and(|fp| fp == &dag.structural_fingerprint)
                             && !found.deletion_timestamp
                             && !found.labels.contains_key(er_k8s::manifest::DONE_LABEL) =>
                     {
@@ -1325,43 +1321,18 @@ impl Executor {
                     .await;
                 }
                 ("canceling", Some(_)) => self.revoke_and_delete(job_name).await,
-                ("queued" | "running", Some(job)) => {
-                    let ours_fp = JobKind::parse_row_kind(&self.client, row)
-                        .await
-                        .map(|k| dags::dag_for(k).structural_fingerprint);
-                    let theirs = job
-                        .annotations
-                        .get(er_k8s::manifest::FINGERPRINT_ANNOTATION);
-                    if ours_fp.as_ref() == theirs {
-                        // Ours: adopt — never resubmit (a duplicate attempt is
-                        // two lake writers).
-                        let _ = self
-                            .api
-                            .patch_labels(
-                                ObjectKind::Job,
-                                job_name,
-                                &[(er_k8s::manifest::OWNER_LABEL, Some(&self.epoch))],
-                            )
-                            .await;
-                    } else {
-                        // Build skew (§6.6): tombstoned, never attributed.
-                        self.tombstone(job_name, None).await;
-                        let failure = taskpg::TaskFailure {
-                            terminal_state: "failed",
-                            retryable: false,
-                            escalate: false,
-                            exit_code: None,
-                            termination_reason: Some("build_skew"),
-                            error_class: Some("internal"),
-                            error_detail: Some(
-                                "the running Job was launched from a different build's graph",
-                            ),
-                            k8s_job_name: Some(job_name),
-                            backoff: taskpg::POD_BACKOFF,
-                        };
-                        let _ =
-                            taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
-                    }
+                ("queued" | "running", Some(_)) => {
+                    // Adopt the accepted attempt across graph changes. Its task
+                    // identity and persisted topology, not this build's graph,
+                    // own the rest of its lifecycle; never resubmit a writer.
+                    let _ = self
+                        .api
+                        .patch_labels(
+                            ObjectKind::Job,
+                            job_name,
+                            &[(er_k8s::manifest::OWNER_LABEL, Some(&self.epoch))],
+                        )
+                        .await;
                 }
                 ("running", None) => {
                     // The Job is gone with the row still running: relaunch on
