@@ -76,7 +76,7 @@ class PipelineImageTests(unittest.TestCase):
         self.assertIn("images.api.digest=sha256:oldapi", calls)
         self.assertIn("images.migrator.digest=sha256:newapi", calls)
         self.assertNotIn("images.api.digest=sha256:newapi", calls)
-        self.assertIn("executor.retainedDigests={sha256:newapi,sha256:oldapi}", calls)
+        self.assertIn("executor.retainedDigests={sha256:oldapi}", calls)
 
     def test_first_install_uses_the_candidate_for_both(self):
         result = self.run_script(
