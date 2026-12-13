@@ -26,7 +26,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: er-task-template{{ if ne $digest $.Values.images.api.digest }}-{{ $digest }}{{ end }}
+  name: er-task-template{{ if ne $digest $.Values.images.api.digest }}-{{ $digest | replace ":" "-" }}{{ end }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "er-platform.labels" $ | nindent 4 }}

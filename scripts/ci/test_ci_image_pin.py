@@ -21,7 +21,7 @@ class ImagePinContract(unittest.TestCase):
         ], cwd=ROOT, text=True)
         documents = [doc for doc in yaml.safe_load_all(rendered) if doc]
         configmaps = {doc["metadata"]["name"]: doc for doc in documents if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].startswith("er-task-template")}
-        self.assertEqual(set(configmaps), {"er-task-template", "er-task-template-sha256:old"})
+        self.assertEqual(set(configmaps), {"er-task-template", "er-task-template-sha256-old"})
         templates = "\n".join(yaml.safe_dump(doc) for doc in configmaps.values())
         self.assertIn("er-api@sha256:current", templates)
         self.assertIn("er-api@sha256:old", templates)
@@ -34,11 +34,11 @@ class ImagePinContract(unittest.TestCase):
         )
         mounts = container["volumeMounts"]
         self.assertIn(
-            {"name": "task-template-sha256:old", "mountPath": "/etc/er/task-templates/sha256:old", "readOnly": True},
+            {"name": "task-template-sha256-old", "mountPath": "/etc/er/task-templates/sha256:old", "readOnly": True},
             mounts,
         )
         self.assertIn(
-            {"name": "task-template-sha256:old", "configMap": {"name": "er-task-template-sha256:old"}},
+            {"name": "task-template-sha256-old", "configMap": {"name": "er-task-template-sha256-old"}},
             spec["volumes"],
         )
 
