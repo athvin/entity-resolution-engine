@@ -37,6 +37,12 @@ const ZOMBIE_STALE_SECS: i64 = 300;
 /// The capacity wait (§4.5; the chart's `executor.quotaWaitSeconds`).
 const QUOTA_WAIT_SECS: i64 = 30;
 
+#[derive(Debug, Clone, Default)]
+pub struct TemplateSet {
+    pub template: String,
+    pub class_templates: BTreeMap<String, String>,
+}
+
 /// Configuration, from the chart through the environment.
 pub struct ExecutorConfig {
     /// The provisioning profile `create_catalog` needs, resolved once here
@@ -58,6 +64,8 @@ pub struct ExecutorConfig {
     /// included — launched with S's requests on S's nodepool, and a task row
     /// said `L` while its pod ran on a 2-cpu budget.
     pub class_templates: std::collections::BTreeMap<String, String>,
+    /// Templates retained for planning digests with active jobs.
+    pub digest_templates: std::collections::BTreeMap<String, TemplateSet>,
     pub image_digest: Option<String>,
     /// Orgs enrolled in the chart/Terraform tenant-runner registry. All other
     /// orgs use the unprivileged runner account, never another org's identity.
@@ -124,6 +132,9 @@ impl ExecutorConfig {
             in_flight_cap,
             template,
             class_templates,
+            digest_templates: std::env::var("ER_TASK_TEMPLATE_HISTORY_DIR")
+                .map(|dir| load_digest_templates(std::path::Path::new(&dir)))
+                .unwrap_or_default(),
             image_digest: std::env::var("ER_IMAGE_DIGEST")
                 .ok()
                 .filter(|v| !v.is_empty()),
@@ -157,6 +168,38 @@ pub fn load_class_templates(dir: &std::path::Path) -> std::collections::BTreeMap
     out
 }
 
+/// Load every mounted planning-digest template set. A missing default file
+/// skips that digest, which makes the launch fail closed instead of falling forward.
+#[must_use]
+pub fn load_digest_templates(dir: &std::path::Path) -> BTreeMap<String, TemplateSet> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let digest = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let Ok(template) = std::fs::read_to_string(path.join("task-template-S.yaml")) else {
+            tracing::warn!(
+                er.image_digest = digest,
+                "planning template has no default; launches will be refused"
+            );
+            continue;
+        };
+        out.insert(
+            digest,
+            TemplateSet {
+                template,
+                class_templates: load_class_templates(&path),
+            },
+        );
+    }
+    out
+}
+
 impl ExecutorConfig {
     /// The template a task of `class` renders: its own, else the default.
     #[must_use]
@@ -164,6 +207,24 @@ impl ExecutorConfig {
         self.class_templates
             .get(class)
             .map_or(self.template.as_str(), String::as_str)
+    }
+
+    /// The template accepted with the planning digest, or the current tag's
+    /// template when no digest was recorded. Unknown digests never fall forward.
+    #[must_use]
+    pub fn template_for_digest(&self, class: &str, digest: Option<&str>) -> Option<&str> {
+        let Some(digest) = digest else {
+            return Some(self.template_for(class));
+        };
+        if self.image_digest.as_deref() == Some(digest) {
+            return Some(self.template_for(class));
+        }
+        self.digest_templates.get(digest).map(|templates| {
+            templates
+                .class_templates
+                .get(class)
+                .map_or(templates.template.as_str(), String::as_str)
+        })
     }
 }
 
@@ -599,6 +660,42 @@ impl Executor {
                 }
                 _ => (Value::Null, None, None),
             };
+        let current = dags::dag_for(kind);
+        if job.as_ref().is_some_and(|job| {
+            job.structural_fingerprint.as_deref() != Some(current.structural_fingerprint.as_str())
+        }) {
+            let job = job.unwrap();
+            let _ = taskpg::fail_or_retry_task(
+                &mut self.client,
+                &row.id,
+                &taskpg::TaskFailure {
+                    terminal_state: "failed",
+                    retryable: false,
+                    escalate: false,
+                    exit_code: None,
+                    termination_reason: Some("build_skew"),
+                    error_class: Some("internal"),
+                    error_detail: Some(
+                        "the control task's accepted graph is not implemented by this build",
+                    ),
+                    k8s_job_name: None,
+                    backoff: taskpg::CONTROL_BACKOFF,
+                },
+            )
+            .await;
+            let _ = pg::enqueue(
+                &self.client,
+                &job.org_id,
+                job.dataset_id.as_deref(),
+                &job.kind,
+                job.priority,
+                None,
+                Some(&job.params),
+                pg::Provenance::actor(job.created_by.as_deref().unwrap_or("dispatcher")),
+            )
+            .await;
+            return;
+        }
         let ready = match job {
             Some(job) => crate::source_activation::bind_configuration(
                 &self.client,
@@ -752,6 +849,22 @@ impl Executor {
             .node_by_task_id(&row.task_id)
             .and_then(|(_, n)| n.policy.timeout_secs)
             .unwrap_or(class_default_timeout(row.resource_class.as_deref()));
+        let planned = pg::get_job(&self.client, &row.org_id, &row.job_id)
+            .await
+            .map_err(|e| format!("read planning job: {}", crate::errfmt::chain(&e)))?
+            .ok_or_else(|| format!("row {} has no planning job", row.id))?;
+        let template = self
+            .cfg
+            .template_for_digest(
+                &row.resource_class.clone().unwrap_or_else(|| "M".into()),
+                planned.image_digest.as_deref(),
+            )
+            .ok_or_else(|| {
+                format!(
+                    "no template retained for planning digest {}",
+                    planned.image_digest.as_deref().unwrap_or("<tag>")
+                )
+            })?;
         let attempt = er_k8s::RenderAttempt {
             job_name: job_name.clone(),
             task_instance_id: row.id.clone(),
@@ -760,8 +873,14 @@ impl Executor {
             try_number: row.try_number,
             resource_class: row.resource_class.clone().unwrap_or_else(|| "M".into()),
             owner_epoch: self.epoch.clone(),
-            structural_fingerprint: dag.structural_fingerprint.clone(),
-            policy_hash: dag.policy_hash.clone(),
+            structural_fingerprint: planned
+                .structural_fingerprint
+                .clone()
+                .unwrap_or_else(|| dag.structural_fingerprint.clone()),
+            policy_hash: planned
+                .policy_hash
+                .clone()
+                .unwrap_or_else(|| dag.policy_hash.clone()),
             active_deadline_seconds: i64::try_from(timeout).unwrap_or(21_600),
             through_task: row.task_id.clone(),
             // Already carried on the job/task rows "so a deploy mid-run is
@@ -770,11 +889,14 @@ impl Executor {
             // install pins a tag: the template's placeholder must always
             // substitute, because any surviving `${ER_` is a launch-time
             // refusal.
-            image_digest: self.cfg.image_digest.clone().unwrap_or_default(),
+            image_digest: planned
+                .image_digest
+                .clone()
+                .or_else(|| self.cfg.image_digest.clone())
+                .unwrap_or_default(),
         };
-        let mut manifest =
-            er_k8s::render_job(self.cfg.template_for(&attempt.resource_class), &attempt)
-                .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
+        let mut manifest = er_k8s::render_job(template, &attempt)
+            .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
         // The claimed task row is authoritative. Neither the request params
         // nor the tenant's lake env may choose a Kubernetes/AWS identity.
         let service_account = runner_service_account(&row.org_id, &self.cfg.runner_orgs);
@@ -1737,6 +1859,7 @@ mod class_template_tests {
             in_flight_cap: 1,
             template: "default".into(),
             class_templates: templates,
+            digest_templates: BTreeMap::default(),
             image_digest: None,
             runner_orgs: BTreeSet::new(),
         };
@@ -1744,5 +1867,42 @@ mod class_template_tests {
         assert_eq!(cfg.template_for("S"), "S");
         assert_eq!(cfg.template_for("M"), "default", "no M file: the default");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planning_digest_selects_its_template_and_unknown_digests_fail_closed() {
+        let cfg = ExecutorConfig {
+            ai_deployment: crate::ai_review::Availability::default(),
+            egress: crate::urlguard::Egress::Guarded,
+            profile: Ok(None),
+            in_flight_cap: 1,
+            template: "current-default".into(),
+            class_templates: BTreeMap::new(),
+            digest_templates: [(
+                "sha256:old".into(),
+                TemplateSet {
+                    template: "old-default".into(),
+                    class_templates: [("L".into(), "old-L".into())].into_iter().collect(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            image_digest: Some("sha256:current".into()),
+            runner_orgs: BTreeSet::new(),
+        };
+        assert_eq!(
+            cfg.template_for_digest("M", Some("sha256:current")),
+            Some("current-default")
+        );
+        assert_eq!(
+            cfg.template_for_digest("L", Some("sha256:old")),
+            Some("old-L")
+        );
+        assert_eq!(
+            cfg.template_for_digest("M", Some("sha256:old")),
+            Some("old-default")
+        );
+        assert_eq!(cfg.template_for_digest("M", Some("sha256:unknown")), None);
+        assert_eq!(cfg.template_for_digest("M", None), Some("current-default"));
     }
 }

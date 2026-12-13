@@ -20,15 +20,18 @@
 # the cp-token volume below, which exec-task reads via ER_ATTEMPT_TOKEN_FILE.
 # The per-launch fallback token (ER_ATTEMPT_TOKEN, injected by the dispatcher,
 # never templated here) remains accepted by er-api beside it.
+{{- $digests := prepend .Values.executor.retainedDigests .Values.images.api.digest }}
+{{- range $digest := $digests }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: er-task-template
-  namespace: {{ .Release.Namespace }}
+  name: er-task-template{{ if ne $digest $.Values.images.api.digest }}-{{ $digest }}{{ end }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "er-platform.labels" . | nindent 4 }}
+    {{- include "er-platform.labels" $ | nindent 4 }}
 data:
-  {{- range $class, $c := .Values.executor.classes }}
+  {{- range $class, $c := $.Values.executor.classes }}
   task-template-{{ $class }}.yaml: |
     apiVersion: batch/v1
     kind: Job
@@ -97,7 +100,7 @@ data:
               type: RuntimeDefault
           containers:
             - name: task
-              image: {{ include "er-platform.image" (dict "root" $ "image" $.Values.images.api) }}
+              image: {{ include "er-platform.image" (dict "root" $ "image" (dict "repository" $.Values.images.api.repository "tag" $.Values.images.api.tag "digest" $digest)) }}
               {{- if has "hold_start" (splitList "," $.Values.executor.probeFaults) }}
               {{/* check-kind phase 6b only (#1579): hold the pod 120s before
                    exec-task starts, so a dispatcher restart meets a LIVE Job
@@ -207,3 +210,4 @@ data:
                       expirationSeconds: 3600
                       path: token
   {{- end }}
+{{- end }}

@@ -21,8 +21,14 @@ class PipelineImageTests(unittest.TestCase):
         self.executable(
             "kubectl",
             'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
-            'case "$*" in *workspace-assets*) printf "registry/er-workspace-assets@sha256:newassets\\n";; esac\n',
+            'case "$*" in\n'
+            '  *status.succeeded*) printf "1\\n";;\n'
+            '  *status.failed*) printf "0\\n";;\n'
+            '  *logs*) printf "sha256:oldapi\\n";;\n'
+            '  *workspace-assets*) printf "registry/er-workspace-assets@sha256:newassets\\n";;\n'
+            'esac\n',
         )
+        self.executable("aws", 'exit 0\n')
 
     def executable(self, name, body):
         path = self.bin / name
@@ -68,6 +74,7 @@ class PipelineImageTests(unittest.TestCase):
         self.assertIn("images.api.digest=sha256:oldapi", calls)
         self.assertIn("images.migrator.digest=sha256:newapi", calls)
         self.assertNotIn("images.api.digest=sha256:newapi", calls)
+        self.assertIn("executor.retainedDigests={sha256:newapi,sha256:oldapi}", calls)
 
     def test_first_install_uses_the_candidate_for_both(self):
         result = self.run_script(

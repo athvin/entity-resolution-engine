@@ -93,6 +93,7 @@ class Cutover:
             'efs.browserAssetsAccessPointId': e['BROWSER_AP'],
             'efs.accessPointId': e['AP'], 'color.active': active,
             f'color.{self.target}.replicas': e.get('WEB_REPLICAS', '2'),
+            'executor.retainedDigests': '{' + e.get('RETAINED_DIGESTS', '') + '}',
             f'color.{self.target}.customerApi': 'true',
             f'color.{self.target}.browserApp': 'true',
             f'color.{self.target}.workspaceAssets.digest': e['NEW_WORKSPACE_ASSETS'],

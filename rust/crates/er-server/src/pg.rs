@@ -922,20 +922,39 @@ pub async fn mark(client: &impl GenericClient, job_id: &str, state: &str) -> Res
     Ok(())
 }
 
-/// Requeue a failed/canceled job (`queue.py` `resume_job`): back to `queued`
-/// with `not_before = now()` and `finished_at` cleared. The whole job re-runs;
-/// resuming PART of one is the task ledger's job, through clear. Returns
-/// `true` iff a resumable row changed; `false` (→ 409) for any other state.
+/// Enqueue a fresh planning attempt for a failed/canceled job. The terminal
+/// row and its accepted graph stay historical; the new job is planned by the
+/// current dispatcher. Returns the replacement id iff the terminal row was resumable.
 ///
 /// # Errors
-/// Propagates the update error.
+/// Propagates the read or enqueue error.
 pub async fn resume_job(
     client: &impl GenericClient,
     org_id: &str,
     job_id: &str,
-) -> Result<bool, PgError> {
-    let n = er_entities::job::update::resume(client, org_id, job_id).await?;
-    Ok(n == 1)
+) -> Result<Option<String>, PgError> {
+    let Some(job) = er_entities::job::read::by_id(client, org_id, job_id)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    if !matches!(job.state.as_str(), "failed" | "canceled") {
+        return Ok(None);
+    }
+    let replacement = enqueue(
+        client,
+        &job.org_id,
+        job.dataset_id.as_deref(),
+        &job.kind,
+        job.priority,
+        None,
+        Some(&job.params),
+        Provenance::actor(job.created_by.as_deref().unwrap_or("operator")),
+    )
+    .await?;
+    Ok(Some(replacement.id))
 }
 
 /// One job by id scoped to an org (`None` if absent / another org's).

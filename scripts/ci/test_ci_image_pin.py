@@ -1,0 +1,99 @@
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ImagePinContract(unittest.TestCase):
+    def test_planning_templates_remain_mounted(self):
+        rendered = subprocess.check_output([
+            "helm", "template", "er-platform", "infra/k8s/charts/er-platform",
+            "--namespace", "ci", "--set", "developer=ci",
+            "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0",
+            "--set", "images.api.digest=sha256:current",
+            "--set-json", 'executor.retainedDigests=["sha256:old"]',
+        ], cwd=ROOT, text=True)
+        documents = [doc for doc in yaml.safe_load_all(rendered) if doc]
+        configmaps = {doc["metadata"]["name"]: doc for doc in documents if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].startswith("er-task-template")}
+        self.assertEqual(set(configmaps), {"er-task-template", "er-task-template-sha256:old"})
+        templates = "\n".join(yaml.safe_dump(doc) for doc in configmaps.values())
+        self.assertIn("er-api@sha256:current", templates)
+        self.assertIn("er-api@sha256:old", templates)
+        dispatcher = next(doc for doc in documents if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "er-dispatcher")
+        spec = dispatcher["spec"]["template"]["spec"]
+        container = spec["containers"][0]
+        self.assertIn(
+            {"name": "ER_TASK_TEMPLATE_HISTORY_DIR", "value": "/etc/er/task-templates"},
+            container["env"],
+        )
+        mounts = container["volumeMounts"]
+        self.assertIn(
+            {"name": "task-template-sha256:old", "mountPath": "/etc/er/task-templates/sha256:old", "readOnly": True},
+            mounts,
+        )
+        self.assertIn(
+            {"name": "task-template-sha256:old", "configMap": {"name": "er-task-template-sha256:old"}},
+            spec["volumes"],
+        )
+
+    def test_preflight_is_wired_into_staging_and_cutover(self):
+        inactive = (ROOT / "scripts/ci/deploy-inactive-colour.sh").read_text()
+        self.assertIn("bash scripts/ci/deploy-preflight-images.sh", inactive)
+        self.assertIn("executor.retainedDigests={$retained}", inactive)
+        cutover = (ROOT / "scripts/ci/deploy-cutover.py").read_text()
+        self.assertIn("executor.retainedDigests", cutover)
+        self.assertIn("RETAINED_DIGESTS", cutover)
+        main = (ROOT / "rust/crates/er-server/src/main.rs").read_text()
+        self.assertIn('Some("active-image-digests")', main)
+
+    def test_preflight_discovers_and_checks_every_digest(self):
+        old = "a" * 64
+        new = "b" * 64
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir()
+            log = Path(directory) / "commands"
+            kubectl = bin_dir / "kubectl"
+            kubectl.write_text(f"""#!/bin/sh
+printf '%s\\n' \"$*\" >> '{log}'
+case \"$*\" in
+  *status.succeeded*) printf '1\\n' ;;
+  *status.failed*) printf '0\\n' ;;
+  *logs*) printf 'sha256:{old}\\n' ;;
+esac
+""")
+            kubectl.chmod(0o755)
+            aws = bin_dir / "aws"
+            aws.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}.aws'\n")
+            aws.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ['PATH']}",
+                CI_NAMESPACE="ci",
+                DEPLOY_SHA="abcdef1234567890",
+                NEW_API=f"sha256:{new}",
+                AWS_REGION="us-east-2",
+            )
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/deploy-preflight-images.sh")],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f"sha256:{old},sha256:{new}")
+            commands = log.read_text() + (Path(f"{log}.aws")).read_text()
+            self.assertIn(f"er-api@sha256:{new}", commands)
+            self.assertIn("active-image-digests", commands)
+            self.assertIn(f"imageDigest=sha256:{old}", commands)
+            self.assertIn(f"imageDigest=sha256:{new}", commands)
+
+
+if __name__ == "__main__":
+    unittest.main()
