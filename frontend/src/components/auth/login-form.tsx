@@ -76,7 +76,7 @@ export function LoginLogo() {
         alt="DupeZero"
         width={142}
         height={36}
-        priority
+        preload
         className="h-9 w-auto dark:hidden"
       />
       <Image
@@ -84,7 +84,7 @@ export function LoginLogo() {
         alt="DupeZero"
         width={142}
         height={36}
-        priority
+        preload
         className="hidden h-9 w-auto dark:block"
       />
     </Link>

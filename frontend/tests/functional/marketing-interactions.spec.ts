@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 import { DEMO_DATASETS, SOURCE_NAMES } from "../../src/components/marketing/demo/story-model";
+import { expectCurrentInMainNav } from "./helpers";
 import { mockPricing } from "./mock-pricing";
 
 /**
@@ -53,11 +54,7 @@ test.describe("interactive marketing", () => {
     const nav = page.getByRole("navigation", { name: "Main navigation" });
     await nav.getByRole("link", { name: "Pricing" }).click();
     await expect(page).toHaveURL(/\/pricing$/);
-    if (await menu.isVisible()) await menu.click();
-    await expect(nav.getByRole("link", { name: "Pricing" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
+    await expectCurrentInMainNav(page, "Pricing");
     await page.getByTestId("pricing-records").fill("300,001");
     await expect(page.getByTestId("pricing-tier")).toHaveText("Professional");
     await page.getByTestId("pricing-records").fill("300000");
