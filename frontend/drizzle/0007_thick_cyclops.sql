@@ -1,3 +1,4 @@
+-- er-contract: historical dataset-scoping migration shipped before same-object swaps and concurrent index builds were required; do not repeat these blocking or differently named replacements in a new migration.
 DROP INDEX "erweb"."saved_views_org_surface_name_idx";--> statement-breakpoint
 DROP INDEX "erweb"."saved_views_org_surface_idx";--> statement-breakpoint
 DROP INDEX "erweb"."segments_org_idx";--> statement-breakpoint
