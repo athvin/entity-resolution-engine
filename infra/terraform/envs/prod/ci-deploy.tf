@@ -126,6 +126,19 @@ data "aws_iam_policy_document" "ci_deploy_prod" {
     resources = ["*"]
   }
 
+  # Publish the canary verdict used by the production alarm. The deploy role
+  # writes only this namespace; the probe itself still has no AWS identity.
+  statement {
+    effect    = "Allow"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["ER/Deploy"]
+    }
+  }
+
   # Resolve the edge target group BY NAME (er-prod-web) so the chart's
   # TargetGroupBinding gets its ARN. Discovered rather than committed: the ARN
   # changes if the group is ever recreated, and a hardcoded value would bind

@@ -88,6 +88,25 @@ resource "aws_cloudwatch_metric_alarm" "customer_api_no_healthy_targets" {
   ok_actions    = [local.edge_alarm_topic_arn]
 }
 
+# A deploy canary failed or could not prove the flip. The deploy publishes 0
+# for a pass and 1 for every other verdict, so the next healthy rollout clears
+# this alarm. Missing data is normal between deploys.
+resource "aws_cloudwatch_metric_alarm" "deploy_canary_failures" {
+  alarm_name          = "er-prod-deploy-canary-failures"
+  alarm_description   = "The production blue/green canary failed or was inconclusive. Read the deploy run's probe verdict and flip back with scripts/ci/deploy-cutover.sh if customer traffic is affected."
+  namespace           = "ER/Deploy"
+  metric_name         = "CanaryFailures"
+  statistic           = "Maximum"
+  period              = 60
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  evaluation_periods  = 1
+  datapoints_to_alarm = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [local.edge_alarm_topic_arn]
+  ok_actions          = [local.edge_alarm_topic_arn]
+}
+
 # --- SES reputation at risk ---------------------------------------------------
 #
 # One alarm over AWS's two reputation numbers: it fires when EITHER reaches

@@ -1,12 +1,11 @@
 {{- if .Values.ingress.enabled }}
-# §4.1/§12: er-web — and ONLY er-web — on the one shared internal ALB, joined
-# via group.name; external-dns publishes the host into Cloudflare as a
-# DNS-only (unproxied) record, since the ALB is internal and tailnet-reached.
-# Disabled by default: task 1.4 (IngressClass, external-dns, the wildcard ACM
-# cert) is blocked on user-side items — flip ingress.enabled with the real
-# certificateArn once 1.4 lands. When enabling, also open the er-dev-namespace
-# chart's webIngressFromVpc so the default-deny NetworkPolicy admits the ALB's
-# targets (target-type ip: the ALB dataplane, not a pod, originates traffic).
+# §4.1/§12: er-web — and ONLY er-web — on the shared ALB, joined via
+# group.name; external-dns publishes the host into Cloudflare as a DNS-only
+# (unproxied) record. Production's web and customer API target groups are owned
+# by envs/prod/edge.tf. A chart-local install can enable this Ingress with its
+# real class and certificateArn; the namespace NetworkPolicy must then admit
+# the ALB's targets (target-type ip: the ALB dataplane, not a pod, originates
+# traffic).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -91,6 +91,14 @@ env_out() {
 	[ -z "${GITHUB_ENV:-}" ] || printf '%s=%s\n' "$1" "$2" >>"$GITHUB_ENV"
 }
 
+publish_verdict() {
+	local rc="$1" value=1
+	[ "$rc" -ne 0 ] || value=0
+	aws cloudwatch put-metric-data --namespace ER/Deploy \
+		--metric-data "MetricName=CanaryFailures,Value=$value,Unit=Count" \
+		--region "${AWS_REGION:-us-east-2}"
+}
+
 job_name() { printf 'er-deploy-probe-%s' "$1"; }
 pod_of() {
 	kubectl -n "$NS" get pods -l "job-name=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
@@ -294,6 +302,12 @@ stop() {
 		summary "" "**Marks not made:** ${DEPLOY_PROBE_MARKS_MISSED}. The verdict cannot place its failures in phases, so it is not trusted."
 		printf 'deploy-probe: marks not made: %s\n' "$DEPLOY_PROBE_MARKS_MISSED" >&2
 		[ "$rc" -ne 0 ] || rc=2
+	fi
+	if [ "${DEPLOY_ENV:-}" = prod ]; then
+		if ! publish_verdict "$rc"; then
+			summary "" "**Alarm publication failed:** the verdict could not be written to ER/Deploy CanaryFailures."
+			[ "$rc" -ne 0 ] || rc=1
+		fi
 	fi
 	return "$rc"
 }
