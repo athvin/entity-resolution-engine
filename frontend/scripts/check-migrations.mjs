@@ -86,6 +86,20 @@ import process from "node:process";
 /** The marker that opts a file out, and the minimum justification length. */
 const CONTRACT_MARKER = "er-contract:";
 const CONTRACT_MIN_REASON = 30;
+const HISTORICAL_EXEMPTIONS = new Map([
+  [
+    "0007_thick_cyclops.sql",
+    "dataset scoping shipped before same-object swaps and concurrent indexes were required",
+  ],
+  [
+    "0008_dark_hemingway.sql",
+    "audit indexes shipped before concurrent builds on existing tables were required",
+  ],
+  [
+    "0011_slim_santa_claus.sql",
+    "identity index shipped before concurrent builds on existing tables were required",
+  ],
+]);
 
 /**
  * Hard breaks: the old pod's SQL fails outright. Applied to SQL with comments
@@ -336,6 +350,11 @@ export function findBreakingMigrations(dir) {
     hits.push(...invariantSwapOffenders(sql), ...blockingIndexOffenders(sql));
     if (hits.length === 0) continue;
 
+    const historical = HISTORICAL_EXEMPTIONS.get(name);
+    if (historical) {
+      console.log(`  ${name}: ${hits.join(", ")} — historical exemption: ${historical}`);
+      continue;
+    }
     if (exempt) {
       console.log(`  ${name}: ${hits.join(", ")} — exempt: ${reason.slice(0, 120)}`);
       continue;
