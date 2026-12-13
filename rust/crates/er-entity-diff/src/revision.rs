@@ -354,7 +354,7 @@ mod tests {
             change.severity == Severity::Safe
                 && change.message == "column display_name was deprecated"
         }));
-        assert!(diff.version_errors.is_empty());
+        assert_eq!(diff.version_errors, Vec::<String>::new());
 
         let mut removed = deprecated.clone();
         removed
@@ -366,8 +366,11 @@ mod tests {
             change.severity == Severity::Safe
                 && change.message == "deprecated column display_name left the catalog"
         }));
-        assert!(diff.version_errors.is_empty());
-        assert!(diff.unapproved_breaking(&BTreeSet::new()).is_empty());
+        assert_eq!(diff.version_errors, Vec::<String>::new());
+        assert_eq!(
+            diff.unapproved_breaking(&BTreeSet::new()),
+            Vec::<&DiffItem>::new()
+        );
 
         let diff = diff_catalogs(&catalog(&base), &catalog(&removed), Store::Postgres);
         assert!(diff.changes.iter().any(|change| {
