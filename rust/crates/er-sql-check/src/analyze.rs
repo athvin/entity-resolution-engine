@@ -2301,6 +2301,9 @@ mod tests {
         )
         .unwrap()
         .remove(0);
-        assert!(deprecated_column_checks(&stmt, &catalog, &clean).is_empty());
+        assert_eq!(
+            deprecated_column_checks(&stmt, &catalog, &clean),
+            Vec::<Diagnostic>::new()
+        );
     }
 }
