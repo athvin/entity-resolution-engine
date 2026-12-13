@@ -17,7 +17,7 @@ fi
 SH
 chmod +x "$TMP/kubectl"
 
-for scenario in old_web old_dispatcher missing_dispatcher current; do
+for scenario in old_web old_dispatcher missing_dispatcher current current_large; do
   python3 - "$scenario" "$TMP/pods.json" <<'PY'
 import json
 import os
@@ -38,8 +38,22 @@ dispatcher = {
     "status": {"phase": "Running", "containerStatuses": [{"name": "er-dispatcher", "ready": True, "imageID": f"containerd://{dispatcher_digest}"}]},
 }
 items = [web] if scenario == "missing_dispatcher" else [web, dispatcher]
+if scenario == "current_large":
+    items += [
+        {
+            "metadata": {
+                "name": f"retired-{i}",
+                "labels": {"app.kubernetes.io/name": "other"},
+                "annotations": {"padding": "x" * 512},
+            }
+        }
+        for i in range(2500)
+    ]
+payload = json.dumps({"items": items})
+if scenario == "current_large" and len(payload) < 1_000_000:
+    raise AssertionError("the large-list fixture must exceed the argument-list failure")
 with open(path, "w") as f:
-    json.dump({"items": items}, f)
+    f.write(payload)
 PY
   : > "$TMP/calls"
   set +e
@@ -48,7 +62,7 @@ PY
     bash "$ROOT/scripts/ci/deploy-schema-contract.sh" > "$TMP/out" 2>&1
   status=$?
   set -e
-  if [[ $scenario == current ]]; then
+  if [[ $scenario == current || $scenario == current_large ]]; then
     if [[ $status -ne 0 ]] || ! grep 'migrate-contract' "$TMP/calls" >/dev/null; then
       cat "$TMP/out" >&2
       exit 1
@@ -61,4 +75,4 @@ PY
     fi
   fi
 done
-printf 'schema-contract self-test: old/missing serving builds refuse before exec; current build runs\n'
+printf 'schema-contract self-test: old/missing serving builds refuse before exec; current build and >1 MB pod list run\n'
