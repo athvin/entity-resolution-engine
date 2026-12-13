@@ -2,14 +2,16 @@
 //! deliberately never performs.
 //!
 //! The entity framework has no migration files. The baseline replay only ever
-//! runs `CREATE … IF NOT EXISTS`, and the reconciler only ever ADDs — it never
-//! drops a superseded index, never rewrites a natural key's in-table UNIQUE,
-//! never backfills data, never tightens a NOT NULL ([`er_entity_diff`]'s
-//! `Severity::Ahead` is tolerance, not amnesia). Everything in that gap is a
+//! runs `CREATE … IF NOT EXISTS`, and the reconciler's column pass only ever
+//! ADDs — its separate online index pass converges declared indexes, but the
+//! column pass never rewrites a natural key's in-table UNIQUE, backfills data,
+//! or tightens a NOT NULL ([`er_entity_diff`]'s `Severity::Ahead` is tolerance,
+//! not amnesia). Everything in that gap is a
 //! **fixup**: a named Rust step, idempotent by construction, recorded by name
-//! in `public.fixups` so it runs semantics-once, applied by
-//! [`crate::pg::ensure_schema`] under the same advisory lock as the rest of
-//! schema bootstrap.
+//! in `public.fixups` so it runs semantics-once. Safe entries are applied by
+//! [`crate::pg::ensure_schema`] under the schema advisory lock. Contract entries
+//! run only in [`crate::pg::migrate_contract`] after the deploy's post-retire
+//! serving and worker identity gates.
 //!
 //! Two phases, because the reconciler sits between them and both orders are
 //! load-bearing:
@@ -62,8 +64,8 @@ pub(crate) enum Kind {
     ///
     /// The guard shipped one release before its first user, which is the only
     /// order that makes a first user safe: a guard added alongside the first
-    /// removal could not have gated it. `0004_dataset_id_required` is that
-    /// first user.
+    /// removal could not have gated it. `0013_drop_org_scoped_unique_keys` and
+    /// `0015_dataset_id_org_unique_contract` are its current gated entries.
     Contract { after: &'static str },
     /// Destructive, but shipped before this guard existed, so no `after` hash
     /// was ever recorded and there is nothing to check against. **Never use for
@@ -93,19 +95,10 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
     (
         "0004_dataset_id_required",
         Phase::BeforeReconcile,
-        // The expand half is the release that stopped addressing these rows by
-        // org: every statement re-scoped from `WHERE org_id = $1` to `WHERE
-        // dataset_id = $1`, carrying catalog `bbb067f8…`. Until a store has
-        // recorded that catalog, a pod may still be reading by org and relying
-        // on the org-keyed uniques this fixup drops — two datasets both holding
-        // a version 1 would hand such a reader the wrong row. That release
-        // changed no entity, so the hash it names is shared with its
-        // predecessors; it is the most specific marker the ledger carries, and
-        // it still refuses the case that matters — a jump from an older catalog
-        // straight to this one.
-        Kind::Contract {
-            after: "bbb067f8f6e59817fc972f51e6aa03379b9632bc268f189a7b0377fb06d00f87",
-        },
+        // Expand: add, backfill and tighten dataset_id. The org-keyed uniques
+        // whose arbiter semantics old code needs move to 0015's post-retire
+        // contract rather than making the expand half impossible.
+        Kind::Safe,
     ),
     (
         "0005_tag_kind",
@@ -214,6 +207,13 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
         // Widen the existing check for metered browser assistant turns.
         Kind::Safe,
     ),
+    (
+        "0015_dataset_id_org_unique_contract",
+        Phase::AfterReconcile,
+        Kind::Contract {
+            after: "bbb067f8f6e59817fc972f51e6aa03379b9632bc268f189a7b0377fb06d00f87",
+        },
+    ),
 ];
 
 /// May a contract fixup run, given the catalog versions this store has recorded?
@@ -233,9 +233,9 @@ const FIXUPS: &[(&str, Phase, Kind)] = &[
 ///   fixup needs — it jumped from something older straight to here, so a
 ///   release that still read the thing may never have been retired.
 ///
-/// What it proves is the store's HISTORY, not the absence of old pods. Keeping
-/// one version serving at a time is the deploy's job — which, with the colour
-/// dimension, is exactly what a cutover does.
+/// What it proves is the store's HISTORY, not the absence of old pods. The
+/// post-retire command separately requires observed serving and worker image
+/// identities before it calls any contract entry.
 #[must_use]
 pub(crate) fn contract_allowed(after: &str, history: &[String], current: &str) -> bool {
     if history.iter().any(|h| h == after) {
@@ -244,7 +244,7 @@ pub(crate) fn contract_allowed(after: &str, history: &[String], current: &str) -
     history.iter().all(|h| h == current)
 }
 
-/// Run every not-yet-applied fixup of `phase`, each in its own transaction
+/// Run every not-yet-applied SAFE fixup of `phase`, each in its own transaction
 /// under the schema-bootstrap advisory lock (two boots racing: the loser waits,
 /// re-reads the ledger, and skips).
 ///
@@ -252,6 +252,20 @@ pub(crate) fn contract_allowed(after: &str, history: &[String], current: &str) -
 /// The first fixup that fails stops the boot, exactly as a breaking reconcile
 /// does — a half-applied data shape is worse than a loud restart.
 pub(crate) async fn apply_fixups(client: &mut Client, phase: Phase) -> Result<(), SchemaError> {
+    apply_fixups_matching(client, phase, false).await
+}
+
+/// Run only destructive contract entries after the deploy's identity gate.
+pub(crate) async fn apply_contract_fixups(client: &mut Client) -> Result<(), SchemaError> {
+    apply_fixups_matching(client, Phase::BeforeReconcile, true).await?;
+    apply_fixups_matching(client, Phase::AfterReconcile, true).await
+}
+
+async fn apply_fixups_matching(
+    client: &mut Client,
+    phase: Phase,
+    contracts: bool,
+) -> Result<(), SchemaError> {
     // The ledger is read ONCE, outside the loop: it does not change under us
     // (the advisory lock serialises boots) and a per-fixup query would be the
     // same answer N times.
@@ -263,7 +277,8 @@ pub(crate) async fn apply_fixups(client: &mut Client, phase: Phase) -> Result<()
     let current = crate::schema::control_catalog_hash();
 
     for (name, declared_phase, kind) in FIXUPS {
-        if *declared_phase != phase {
+        let is_contract = !matches!(kind, Kind::Safe);
+        if *declared_phase != phase || is_contract != contracts {
             continue;
         }
         let tx = client.transaction().await?;
@@ -312,6 +327,12 @@ async fn run_fixup(tx: &tokio_postgres::Transaction<'_>, name: &str) -> Result<(
         "0002_backfill_dataset_ids" => backfill_dataset_ids(tx).await,
         "0003_per_dataset_locks" => per_dataset_locks(tx).await,
         "0004_dataset_id_required" => dataset_id_required(tx).await,
+        "0015_dataset_id_org_unique_contract" => {
+            for (relation, columns) in SUPERSEDED_ORG_UNIQUES {
+                drop_unique_on(tx, relation, columns).await?;
+            }
+            Ok(())
+        }
         "0005_tag_kind" => tag_kind(tx).await,
         "0006_per_dataset_correction_schedule" => {
             tx.batch_execute("DROP INDEX IF EXISTS public.schedules_one_correction_per_org")
@@ -670,13 +691,10 @@ pub(crate) async fn ensure_default_dataset_by_name(
 /// datasets the fill reads are converged by `ensure_schema` immediately
 /// before this phase, which is why that call moved ahead of the reconciler.
 ///
-/// Finally it drops the org-keyed uniques the dataset-keyed ones supersede.
-/// Those are in-table constraints generated from the old natural keys, and
-/// the reconciler never drops; left in place, `UNIQUE (org_id, version)`
-/// would keep two datasets of one org from both having a version 1 — the
-/// precise thing the re-key exists to allow. They are matched by COLUMN SET
-/// rather than by name, because Postgres named them and names are the
-/// fragile part.
+/// The org-keyed uniques the dataset-keyed ones supersede are deliberately not
+/// dropped here: old upserts still name them as arbiters during expand. Fixup
+/// 0015 drops them by COLUMN SET in the post-retire contract, because Postgres
+/// named those in-table constraints and names are the fragile part.
 async fn dataset_id_required(tx: &tokio_postgres::Transaction<'_>) -> Result<(), SchemaError> {
     for (relation, required) in DATASET_SCOPED {
         tx.batch_execute(&format!(
@@ -697,9 +715,6 @@ async fn dataset_id_required(tx: &tokio_postgres::Transaction<'_>) -> Result<(),
             ))
             .await?;
         }
-    }
-    for (relation, columns) in SUPERSEDED_ORG_UNIQUES {
-        drop_unique_on(tx, relation, columns).await?;
     }
     Ok(())
 }
@@ -987,6 +1002,7 @@ mod tests {
         // Contract, gated on the expand half's catalog, because releases
         // before it named them as their ON CONFLICT arbiter. 0014 widens the
         // usage purpose check for assistant turns, preserving earlier writes.
+        // 0015 owns 0004's old org-unique drops as a post-retire contract.
         let kinds: Vec<&str> = super::FIXUPS
             .iter()
             .map(|(_, _, k)| match k {
@@ -998,8 +1014,8 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                "safe", "ungated", "contract", "safe", "safe", "safe", "safe", "safe", "safe",
-                "safe", "safe", "contract", "safe"
+                "safe", "ungated", "safe", "safe", "safe", "safe", "safe", "safe", "safe", "safe",
+                "safe", "contract", "safe", "contract"
             ]
         );
     }

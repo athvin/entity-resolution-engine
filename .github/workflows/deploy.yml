@@ -380,6 +380,15 @@ jobs:
           bash scripts/ci/deploy-probe.sh mark retire
           bash scripts/ci/deploy-retire-colour.sh
 
+      - name: Schema contract gate self-test
+        run: bash scripts/ci/deploy-schema-contract-test.sh
+
+      - name: Apply the post-retire schema contract
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+          EXPECTED_IMAGE: ${{ steps.digests.outputs.er_api }}
+        run: bash scripts/ci/deploy-schema-contract.sh
+
       - name: Deploy probe verdict
         # #1578. Waits for the retired colour's pod to be gone, plus a short
         # settle, so a download the retire cut is seen as cut. Then it stops
@@ -568,6 +577,15 @@ jobs:
         env:
           LIVE: ${{ steps.colour.outputs.live }}
         run: bash scripts/ci/deploy-retire-colour.sh
+
+      - name: Schema contract gate self-test
+        run: bash scripts/ci/deploy-schema-contract-test.sh
+
+      - name: Apply the post-retire schema contract
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+          EXPECTED_IMAGE: ${{ steps.digests.outputs.er_api }}
+        run: bash scripts/ci/deploy-schema-contract.sh
 
       # Only after the release is serving: the deployed pointer must name what
       # production runs, never what it was about to run.

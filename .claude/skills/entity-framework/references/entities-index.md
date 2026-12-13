@@ -30,7 +30,7 @@ statements is read or written only through the engine's own stage SQL, not
 through a typed query function.
 
 <!-- BEGIN GENERATED: entities-index -->
-**96 entities, 507 declared statements.**
+**96 entities, 509 declared statements.**
 
 | Entity | Relation | Store | Key | Natural key | History |
 |---|---|---|---|---|---|
@@ -175,7 +175,7 @@ Declared statements per entity and operation:
 | `golden_record_override` | 1 | 0 | 0 | 1 |
 | `ingest_batch` | 1 | 2 | 1 | 1 |
 | `int_std_record` | 0 | 6 | 0 | 0 |
-| `job` | 3 | 9 | 9 | 0 |
+| `job` | 3 | 10 | 9 | 0 |
 | `lake_schema_migration` | 1 | 1 | 0 | 0 |
 | `lead_conversion` | 1 | 3 | 2 | 0 |
 | `lead_conversion_apply` | 1 | 2 | 2 | 0 |
@@ -222,7 +222,7 @@ Declared statements per entity and operation:
 | `statement_execution` | 0 | 1 | 0 | 0 |
 | `tag` | 1 | 3 | 1 | 0 |
 | `tagging` | 1 | 2 | 0 | 1 |
-| `task_instance` | 3 | 6 | 22 | 0 |
+| `task_instance` | 3 | 7 | 22 | 0 |
 | `tenant_catalog_role` | 1 | 1 | 0 | 1 |
 | `tenant_schema_state` | 2 | 1 | 0 | 0 |
 | `upsert_apply` | 1 | 2 | 2 | 0 |

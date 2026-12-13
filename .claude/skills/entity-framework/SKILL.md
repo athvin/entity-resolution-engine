@@ -245,10 +245,17 @@ data-only work, or `Contract { after }` for anything that removes or tightens
 — where `after` is the catalog hash of the release that STOPPED READING the
 thing. That is what makes "you cannot contract in the same release that
 expanded" mechanical instead of a convention, and `contract_allowed` refuses a
-boot whose store has history but not that release. `0004_dataset_id_required`
-is the first gated contract and the worked example; getting an older release's
-hash does not need a build at that commit, since `Catalog::load_dir` over a
-`git archive` of its `entities/` reproduces it.
+post-retire command whose store has history but not that release. Normal boots
+and the pre-upgrade hook run only `Safe` entries. After old colours retire,
+`deploy-schema-contract.sh` requires ready web/API and dispatcher pods at the
+new immutable image digest, then `er-server migrate-contract
+--expect-image-digest` rejects any active job or live task on another or unknown
+digest before applying contract entries and validating `NOT VALID` constraints.
+`0013_drop_org_scoped_unique_keys` is the worked gated contract;
+`0004_dataset_id_required` is the expand add/fill and `0015` owns its old
+org-unique drops. Getting an older release's hash does not need a build at that
+commit, since `Catalog::load_dir` over a `git archive` of its `entities/`
+reproduces it.
 
 ## The rules that bite
 

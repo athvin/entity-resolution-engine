@@ -57,10 +57,10 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     ),
     (
         "main.rs",
-        6,
-        "`migrate`, `migrate_tenants` and `install_extensions` are operator CLI \
-         verbs whose output a human reads on their terminal; everything in \
-         `async_main`, which is the daemon path, is `tracing`",
+        8,
+        "`migrate`, `migrate_contract`, `migrate_tenants` and `install_extensions` \
+         are operator CLI verbs whose output a human reads on their terminal; \
+         everything in `async_main`, which is the daemon path, is `tracing`",
     ),
 ];
 
