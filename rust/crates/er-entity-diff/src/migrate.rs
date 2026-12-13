@@ -27,6 +27,64 @@ impl std::fmt::Display for Planned {
     }
 }
 
+/// The deployment phase in which a mutation is legal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MutationPhase {
+    BeforeReconcile,
+    Reconcile,
+    AfterReconcile,
+    OnlineIndexes,
+    Contract,
+}
+
+impl MutationPhase {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BeforeReconcile => "before-reconcile",
+            Self::Reconcile => "reconcile",
+            Self::AfterReconcile => "after-reconcile",
+            Self::OnlineIndexes => "online-indexes",
+            Self::Contract => "post-retire-contract",
+        }
+    }
+}
+
+/// The kind of schema footprint a mutation covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationKind {
+    Column,
+    Constraint,
+    Index,
+    Companion,
+    Fixup,
+    Validation,
+}
+
+impl MutationKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Column => "column",
+            Self::Constraint => "constraint",
+            Self::Index => "index",
+            Self::Companion => "companion",
+            Self::Fixup => "fixup",
+            Self::Validation => "validation",
+        }
+    }
+}
+
+/// One ordered schema mutation, including work outside the catalog column diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mutation {
+    pub phase: MutationPhase,
+    pub kind: MutationKind,
+    pub relation: String,
+    pub sql: String,
+    pub additive: bool,
+}
+
 /// A migration plan for one store.
 #[derive(Debug, Clone, Default)]
 pub struct MigrationPlan {
@@ -37,6 +95,8 @@ pub struct MigrationPlan {
     /// Columns the live store carries beyond the catalog: tolerated, reported,
     /// never dropped (see [`Severity::Ahead`]).
     pub ahead: Vec<DiffItem>,
+    /// Ordered catalog, constraint, index, companion and named-fixup mutations.
+    pub mutations: Vec<Mutation>,
 }
 
 impl MigrationPlan {
@@ -44,7 +104,7 @@ impl MigrationPlan {
     /// is still "nothing to do").
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.statements.is_empty() && self.breaking.is_empty()
+        self.statements.is_empty() && self.breaking.is_empty() && self.mutations.is_empty()
     }
 }
 
@@ -193,6 +253,7 @@ fn plan_migration_with_triggers(
         statements: Vec::new(),
         breaking,
         ahead,
+        mutations: Vec::new(),
     };
 
     // Safe operations are re-derived from the catalog so each statement is real
