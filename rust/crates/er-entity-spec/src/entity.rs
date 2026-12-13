@@ -130,6 +130,10 @@ pub struct Entity {
     pub generate: GenerateBlock,
     /// The columns, in declaration order.
     pub columns: Vec<Column>,
+    /// Columns retained in storage for the old release but no longer used by
+    /// statements. A later catalog may remove them without a version bump.
+    #[serde(default)]
+    pub deprecated_columns: Vec<String>,
     /// Control-plane only: secondary indexes.
     #[serde(default)]
     pub indexes: Vec<Index>,

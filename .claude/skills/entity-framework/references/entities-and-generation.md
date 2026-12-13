@@ -23,6 +23,7 @@ One file per table: `entities/<name>/entity.yaml`.
 | `natural_key` | no | the upsert/MERGE identity — what makes two rows the same thing. Published as a second registry LogicalKey on the lake (and drives the ERD's implied edges); renders `UNIQUE (…)` on the control plane. Columns must be real and never id/created_at/updated_at (V10; nullable allowed — a MERGE identity can be partial); MERGEs must match on exactly this set (E015). The retrofit is complete — there is no legacy opt-out |
 | `generate` | yes | what to emit; an entity with no block is a spec error |
 | `columns` | yes | declaration order is load-bearing everywhere. Identity convention: every entity carries `created_at` + `updated_at` (timestamp, NOT NULL; control = `default: now()` + `volatile: true`, lake = run-logical, written by statements, not volatile) (V4–V6); FK columns are named `<singular(relation)>_id` and reference `id` (V7/V8) |
+| `deprecated_columns` | `[]` | storage columns the release no longer uses. E017 rejects every remaining statement reference. Once the base catalog already deprecates a column, the next release may remove it from `columns` without a version bump; the live store retains it as ahead until the contract phase. Deprecating and removing in one revision remains breaking |
 
 The `generate` block:
 

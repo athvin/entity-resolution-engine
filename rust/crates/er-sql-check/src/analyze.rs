@@ -25,7 +25,7 @@ use crate::statement::{
 /// One analysis finding: a stable `E0xx` code, the offending statement, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
-    /// The rule code (`E001`..`E016`).
+    /// The rule code (`E001`..`E017`).
     pub code: &'static str,
     /// The `.sql` path the finding is about.
     pub path: PathBuf,
@@ -135,7 +135,7 @@ pub fn analyze_statement(
     // Partial mode: the visible exception DataFusion's PLANNER cannot take (a
     // MERGE, a write with ON CONFLICT ... WHERE, FOR UPDATE SKIP LOCKED, a
     // DuckDB-only read). Partial statements still must parse: the full AST
-    // passes (E004/E005/E010/E011/E012/E016) run, while parameters are covered
+    // passes (E004/E005/E010/E011/E012/E016/E017) run, while parameters are covered
     // by text (E002; no plan, no inference) and the oracle supplies the output
     // schema. A parser failure is E001, never a silent heuristic-only pass.
     if stmt.mode == Mode::Partial {
@@ -413,7 +413,8 @@ pub fn analyze_catalog(
 
 /// The AST passes shared by full and (parseable) partial statements: E011 (no
 /// wildcard), E012 (verb vs folder), E004 (INSERT coverage/arity), E005
-/// (assignment legality) and E010 (accepted-values literals).
+/// (assignment legality), E010 (accepted-values literals), and E017 (no
+/// deprecated-column references).
 fn ast_checks(
     stmt: &LoadedStatement,
     entity: &Entity,
@@ -422,6 +423,7 @@ fn ast_checks(
     parsed: &Statement,
 ) -> Vec<Diagnostic> {
     let mut diags = scope_ast_checks(stmt, parsed);
+    diags.extend(deprecated_column_checks(stmt, catalog, parsed));
     if statement_has_wildcard(parsed) {
         diags.push(Diagnostic::new(
             "E011",
@@ -471,6 +473,97 @@ fn ast_checks(
     diags.extend(updated_at_checks(stmt, entity, parsed));
     diags.extend(merge_identity_checks(stmt, entity, parsed));
     diags
+}
+
+/// E017 — deprecation is the first release of a two-release removal: no
+/// statement may still read or write a column named in `deprecated_columns`.
+/// The check is deliberately fail-closed on the column spelling, including in
+/// partial statements where relation resolution is unavailable.
+fn deprecated_column_checks(
+    stmt: &LoadedStatement,
+    catalog: &Catalog,
+    parsed: &Statement,
+) -> Vec<Diagnostic> {
+    use std::ops::ControlFlow;
+
+    let deprecated: std::collections::BTreeSet<String> = catalog
+        .entities()
+        .iter()
+        .flat_map(|entity| entity.deprecated_columns.iter())
+        .map(|name| name.to_lowercase())
+        .collect();
+    if deprecated.is_empty() {
+        return Vec::new();
+    }
+    let mut used = std::collections::BTreeSet::new();
+    let _ = crate::sqlparser::ast::visit_expressions(parsed, |expr: &Expr| {
+        if let Some(name) = column_name(expr)
+            && deprecated.contains(&name)
+        {
+            used.insert(name);
+        }
+        ControlFlow::<()>::Continue(())
+    });
+    fn use_assignments(
+        used: &mut std::collections::BTreeSet<String>,
+        deprecated: &std::collections::BTreeSet<String>,
+        assignments: &[Assignment],
+    ) {
+        for name in assignment_targets(assignments) {
+            if deprecated.contains(&name) {
+                used.insert(name);
+            }
+        }
+    }
+    match parsed {
+        Statement::Insert(insert) => {
+            for column in &insert.columns {
+                let name = column.value.to_lowercase();
+                if deprecated.contains(&name) {
+                    used.insert(name);
+                }
+            }
+            if let Some(OnInsert::OnConflict(conflict)) = &insert.on
+                && let OnConflictAction::DoUpdate(do_update) = &conflict.action
+            {
+                use_assignments(&mut used, &deprecated, &do_update.assignments);
+            }
+        }
+        Statement::Update { assignments, .. } => {
+            use_assignments(&mut used, &deprecated, assignments);
+        }
+        Statement::Merge { clauses, .. } => {
+            for clause in clauses {
+                match &clause.action {
+                    MergeAction::Update { assignments } => {
+                        use_assignments(&mut used, &deprecated, assignments);
+                    }
+                    MergeAction::Insert(insert) => {
+                        for column in &insert.columns {
+                            let name = column.value.to_lowercase();
+                            if deprecated.contains(&name) {
+                                used.insert(name);
+                            }
+                        }
+                    }
+                    MergeAction::Delete => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    used.into_iter()
+        .map(|name| {
+            Diagnostic::new(
+                "E017",
+                &stmt.path,
+                format!(
+                    "deprecated column {name} is still referenced; stop every statement use \
+                     before removing it from the catalog"
+                ),
+            )
+        })
+        .collect()
 }
 
 /// E014 — a mutation that rewrites a row advances `updated_at`: every UPDATE,
@@ -2172,6 +2265,45 @@ mod tests {
             diags.iter().any(|d| d.message.contains("created_at"))
                 && diags.iter().any(|d| d.message.contains("natural-key")),
             "both immutables are named: {diags:#?}"
+        );
+    }
+
+    #[test]
+    fn e017_deprecated_columns_leave_every_statement_position() {
+        let mut entities: Vec<Entity> = catalog().entities().to_vec();
+        let dataset = entities
+            .iter_mut()
+            .find(|entity| entity.name == "dataset")
+            .unwrap();
+        dataset.deprecated_columns.push("display_name".to_string());
+        let catalog = Catalog::from_entities(entities).unwrap();
+        let stmt = read_stmt("");
+
+        for sql in [
+            "SELECT display_name FROM public.datasets",
+            "SELECT id FROM public.datasets WHERE display_name = 'old'",
+            "INSERT INTO public.datasets (display_name) VALUES ('old')",
+            "UPDATE public.datasets SET display_name = 'old'",
+            "INSERT INTO public.datasets (id) VALUES ('id') \
+             ON CONFLICT (id) DO UPDATE SET display_name = 'old'",
+        ] {
+            let parsed = Parser::parse_sql(&PostgreSqlDialect {}, sql)
+                .unwrap()
+                .remove(0);
+            let diags = deprecated_column_checks(&stmt, &catalog, &parsed);
+            assert_eq!(codes(&diags), vec!["E017"], "{sql}: {diags:#?}");
+            assert!(diags[0].message.contains("display_name"));
+        }
+
+        let clean = Parser::parse_sql(
+            &PostgreSqlDialect {},
+            "SELECT name FROM public.datasets WHERE state = 'active'",
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(
+            deprecated_column_checks(&stmt, &catalog, &clean),
+            Vec::<Diagnostic>::new()
         );
     }
 }
