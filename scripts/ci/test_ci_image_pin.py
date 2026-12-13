@@ -12,19 +12,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class ImagePinContract(unittest.TestCase):
     def test_planning_templates_remain_mounted(self):
+        current = "b" * 64
+        old = "a" * 64
         rendered = subprocess.check_output([
             "helm", "template", "er-platform", "infra/k8s/charts/er-platform",
             "--namespace", "ci", "--set", "developer=ci",
             "--set", "efs.fileSystemId=fs-0", "--set", "efs.accessPointId=fsap-0",
-            "--set", "images.api.digest=sha256:current",
-            "--set-json", 'executor.retainedDigests=["sha256:old"]',
+            "--set", f"images.api.digest=sha256:{current}",
+            "--set-json", f'executor.retainedDigests=["sha256:{old}"]',
         ], cwd=ROOT, text=True)
         documents = [doc for doc in yaml.safe_load_all(rendered) if doc]
         configmaps = {doc["metadata"]["name"]: doc for doc in documents if doc.get("kind") == "ConfigMap" and doc["metadata"]["name"].startswith("er-task-template")}
-        self.assertEqual(set(configmaps), {"er-task-template", "er-task-template-sha256-old"})
+        self.assertEqual(set(configmaps), {"er-task-template", f"er-task-template-sha256-{old}"})
         templates = "\n".join(yaml.safe_dump(doc) for doc in configmaps.values())
-        self.assertIn("er-api@sha256:current", templates)
-        self.assertIn("er-api@sha256:old", templates)
+        self.assertIn(f"er-api@sha256:{current}", templates)
+        self.assertIn(f"er-api@sha256:{old}", templates)
         dispatcher = next(doc for doc in documents if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "er-dispatcher")
         spec = dispatcher["spec"]["template"]["spec"]
         container = spec["containers"][0]
@@ -34,11 +36,11 @@ class ImagePinContract(unittest.TestCase):
         )
         mounts = container["volumeMounts"]
         self.assertIn(
-            {"name": "task-template-sha256-old", "mountPath": "/etc/er/task-templates/sha256:old", "readOnly": True},
+            {"name": f"task-template-sha256-{old[:12]}", "mountPath": f"/etc/er/task-templates/sha256:{old}", "readOnly": True},
             mounts,
         )
         self.assertIn(
-            {"name": "task-template-sha256-old", "configMap": {"name": "er-task-template-sha256-old"}},
+            {"name": f"task-template-sha256-{old[:12]}", "configMap": {"name": f"er-task-template-sha256-{old}"}},
             spec["volumes"],
         )
 

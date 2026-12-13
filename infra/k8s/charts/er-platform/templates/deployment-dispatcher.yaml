@@ -120,7 +120,7 @@ spec:
               mountPath: /etc/er/task-template
               readOnly: true
             {{- range $digest := .Values.executor.retainedDigests }}
-            - name: task-template-{{ $digest | replace ":" "-" }}
+            - name: task-template-{{ $digest | replace ":" "-" | trunc 19 }}
               mountPath: /etc/er/task-templates/{{ $digest }}
               readOnly: true
             {{- end }}
@@ -135,7 +135,7 @@ spec:
           configMap:
             name: er-task-template
         {{- range $digest := .Values.executor.retainedDigests }}
-        - name: task-template-{{ $digest | replace ":" "-" }}
+        - name: task-template-{{ $digest | replace ":" "-" | trunc 19 }}
           configMap:
             name: er-task-template-{{ $digest | replace ":" "-" }}
         {{- end }}
