@@ -30,6 +30,7 @@ class StaticAssetContract(unittest.TestCase):
         helper = ROOT / "scripts/ci/images-previous-static.sh"
         self.assertTrue(helper.exists())
         self.assertIn("git merge-base --is-ancestor", helper.read_text())
+        self.assertIn("git fetch --no-tags origin", helper.read_text())
         self.assertNotIn("[:100]", helper.read_text())
         self.assertIn("imageTags[?length(@) == `40`]", helper.read_text())
         detect = (ROOT / "scripts/ci/images-detect.sh").read_text()

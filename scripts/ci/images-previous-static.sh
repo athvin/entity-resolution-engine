@@ -9,6 +9,9 @@ ECR="${ECR:-797781631727.dkr.ecr.us-east-2.amazonaws.com}"
 
 while IFS=$'\t' read -r tag digest; do
 	[ -n "$tag" ] && [ -n "$digest" ] || continue
+	if ! git cat-file -e "${tag}^{commit}" 2>/dev/null; then
+		git fetch --no-tags origin "$tag"
+	fi
 	if git cat-file -e "${tag}^{commit}" 2>/dev/null &&
 		git merge-base --is-ancestor "$tag" "$PARENT" 2>/dev/null; then
 		rm -rf frontend/previous-static
