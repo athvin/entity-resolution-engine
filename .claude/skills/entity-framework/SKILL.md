@@ -123,6 +123,16 @@ relation `--allow-breaking public.<name>` approval. The self-test proves an
 unapproved removal fails, the exact approval passes, and a shallow checkout
 fetches its missing base.
 
+**Column removal is a two-release deprecation contract.** Release N keeps the
+column in `columns`, adds its name to the entity's `deprecated_columns`, and
+removes every statement reference; E017 fails full and partial analysis on any
+remaining read or write. Release N+1 may remove the deprecated column from
+`columns` and the list without a version bump. The live store retains it as an
+ahead column until the contract phase. A direct removal, or deprecating and
+removing in one revision, remains breaking. The revision gate applies to both
+stores, including stage-owned lake entities rather than only reconciler-owned
+relations.
+
 ## Common workflows
 
 **Add a column to an existing entity** — add the column to
