@@ -3,7 +3,11 @@
 set -euo pipefail
 
 CURRENT_SHA="${CURRENT_SHA:-$(git rev-parse HEAD)}"
-PARENT="$(git rev-parse "$CURRENT_SHA^" 2>/dev/null || true)"
+PARENT="$(git rev-parse --verify "$CURRENT_SHA^" 2>/dev/null || true)"
+if [ -z "$PARENT" ] && [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+	git fetch --no-tags --unshallow origin "$CURRENT_SHA"
+	PARENT="$(git rev-parse --verify "$CURRENT_SHA^" 2>/dev/null || true)"
+fi
 [ -n "$PARENT" ] || exit 0
 ECR="${ECR:-797781631727.dkr.ecr.us-east-2.amazonaws.com}"
 
