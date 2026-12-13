@@ -63,6 +63,47 @@ class StaticAssetContract(unittest.TestCase):
         images = {"imageDetails": [{"imagePushedAt": 1, "imageTags": ["latest", sha], "imageDigest": "sha256:a"}]}
         self.assertEqual(jmespath.search(query, images), [[[sha], "sha256:a"]])
 
+    def test_archive_helper_unshallows_the_current_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            origin = root / "origin"
+            subprocess.run(["git", "init", "-q", str(origin)], check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=origin, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=origin, check=True)
+            for number in range(3):
+                (origin / "history").write_text(f"{number}\n")
+                subprocess.run(["git", "add", "history"], cwd=origin, check=True)
+                subprocess.run(["git", "commit", "-qm", f"commit {number}"], cwd=origin, check=True)
+            ancestor = subprocess.check_output(["git", "rev-parse", "HEAD~2"], cwd=origin, text=True).strip()
+            current = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=origin, text=True).strip()
+            clone = root / "clone"
+            subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(clone)], check=True)
+            self.assertNotEqual(subprocess.run(["git", "rev-parse", "HEAD^"], cwd=clone, capture_output=True).returncode, 0)
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            aws = bin_dir / "aws"
+            aws.write_text(f"#!/bin/sh\nprintf '%s\\n' '[[[\"{ancestor}\"],\"sha256:old\"]]'\n")
+            aws.chmod(0o755)
+            docker = bin_dir / "docker"
+            docker.write_text("""#!/bin/sh
+case "$1" in
+  create) printf 'fixture-container\\n' ;;
+  cp) printf 'chunk\\n' > "$3/chunk.js" ;;
+esac
+""")
+            docker.chmod(0o755)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/images-previous-static.sh")],
+                cwd=clone,
+                env=dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", CURRENT_SHA=current),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"previous web build: {ancestor} (sha256:old)", result.stdout, result.stderr)
+            self.assertEqual((clone / "frontend/previous-static/chunk.js").read_text(), "chunk\n")
+
     def test_weighted_listener_rules_enable_group_stickiness(self):
         edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()
         for name in ["api_v1", "browser_assets"]:
