@@ -1795,7 +1795,7 @@ mod class_template_tests {
             in_flight_cap: 1,
             template: "default".into(),
             class_templates: templates,
-            digest_templates: Default::default(),
+            digest_templates: BTreeMap::default(),
             image_digest: None,
             runner_orgs: BTreeSet::new(),
         };

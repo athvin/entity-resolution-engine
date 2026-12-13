@@ -43,6 +43,7 @@ async fn readiness_follows_the_persisted_rows_after_the_current_graph_changes() 
         template: er_k8s::manifest::REFERENCE_TEMPLATE.to_string(),
         class_templates: std::collections::BTreeMap::default(),
         runner_orgs: [org_id.clone()].into_iter().collect(),
+        digest_templates: Default::default(),
         image_digest: Some("sha256:new-dispatcher".into()),
     };
     let mut executor = Executor::connect(&dsn, Arc::new(api), cfg).await.unwrap();
