@@ -6,8 +6,9 @@
 #     run a dispatcher, and the flag that once could is gone (#645).
 #   - er-web (Next.js BFF): the browser-facing tier on :3000, talking to the
 #     API over localhost. The only container exposed via the Ingress.
-# Postgres stays its own StatefulSet. The pre-upgrade migration hook may only
-# add, so old and new replicas can serve together during a rolling update.
+# Postgres is outside this Deployment. The old er-migrate init container was
+# replaced by an additive pre-upgrade hook, while boot reconciliation remains
+# idempotent, so old and new replicas can serve together during a rolling update.
 #
 # ---------------------------------------------------------------------------
 # TWO of these, one per colour, and `services.yaml` decides which one serves.

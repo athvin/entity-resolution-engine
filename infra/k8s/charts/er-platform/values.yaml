@@ -203,9 +203,10 @@ color:
 api:
   replicas: 1
   service:
-    # A node port for the `er-api` Service. Unset, it is ClusterIP, as in every
-    # deployed environment (er-api is on no load balancer, §4.1). Only kind's
-    # full-stack tier sets it, where the cluster config maps the node port to a
+    # A node port for the `er-api` Service. Unset, it is ClusterIP. Production
+    # customer traffic reaches these pods through Terraform-managed ALB target
+    # groups, not through this Service's node port. Only kind's full-stack tier
+    # sets it, where the cluster config maps the node port to a
     # loopback port on the host so the host's BFF and Playwright can reach it
     # without a `kubectl port-forward` (values-kind-fullstack.yaml).
     nodePort: null
@@ -341,8 +342,8 @@ executor:
 # "Upgrades"). The control plane and read-only lake plan use candidate-image
 # pre-upgrade hooks. The tenant apply runs after cutover under the new dispatcher.
 tenantMigrate:
-  # The post-cutover Job reconciles every active tenant's lake and prints the
-  # per-tenant report; off only for a chart install with no tenants to sweep.
+  # The post-cutover sweep enqueues one low-priority reconciliation job per
+  # active dataset and prints the per-dataset report; off only when no lakes exist.
   enabled: true
   # How long `er-server migrate-tenants` waits before reporting stragglers as
   # `busy` and letting the release continue. Their jobs remain queued or running;
@@ -394,11 +395,10 @@ otel:
   # which no chart has ever carried. Empty means "use the compiled default".
   logLevel: ""
 
-# The §4.1 edge: internal ALB shared across dev namespaces via group.name,
-# hostname published by external-dns into Cloudflare (unproxied). DISABLED by
-# default — task 1.4 (ALB controller/IngressClass, external-dns, the wildcard
-# cert) is blocked on user-side items; flip this on with the real class name
-# and certificate ARN once 1.4 lands.
+# The §4.1 edge: shared ALB joined via group.name, with external-dns publishing
+# its hostname into Cloudflare (unproxied). Disabled for chart-local installs;
+# production uses envs/prod/edge.tf and TargetGroupBindings for both the web
+# and customer API target groups.
 ingress:
   enabled: false
   className: alb

@@ -467,3 +467,9 @@ examining nothing.
   coding-agent design behind `agent-task.yml`. Phase 1 is in the tree; the
   later phases, including the ARC scale set its §5 describes, are design only,
   so read it as a plan rather than as the account of a running system.
+
+## Production blue/green canary
+
+[The deploy-canary runbook](references/deploy-canary.md) covers what the probe
+measures, how its verdict drains and clears, the `CanaryFailures` alarm, and
+how to flip back.

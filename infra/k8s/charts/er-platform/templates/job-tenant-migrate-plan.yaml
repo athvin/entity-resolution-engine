@@ -1,3 +1,5 @@
+# Plan every active dataset's lake read-only before upgrade. The apply sweep
+# enqueues one low-priority job per active dataset and lets busy datasets defer.
 {{- if .Values.tenantMigrate.enabled }}
 apiVersion: batch/v1
 kind: Job
