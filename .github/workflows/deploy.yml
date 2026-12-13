@@ -142,6 +142,7 @@ jobs:
       # The cost roll-up CronJob (#667); its IAM exists only for dev's `ci`.
       COST_ROLL: "true"
       CHECK_CUSTOMER_API: "1"
+      WEB_REPLICAS: "1"
       AWS_REGION: us-east-2
       # The commit being deployed. `workflow_run` does not check out anything
       # by default and `github.sha` here is the DEFAULT BRANCH tip, not the
@@ -419,6 +420,7 @@ jobs:
       CLUSTER: er-prod
       AWS_REGION: us-east-2
       DEPLOY_ENV: prod
+      WEB_REPLICAS: "2"
       PUBLIC_HEALTH_URL: https://dupezero.com/api/healthz
       PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
       # See deploy-dev's env block: the commit being deployed, never the
