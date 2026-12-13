@@ -12,11 +12,18 @@ job="er-image-preflight-${sha:0:12}"
 image="${ECR:-797781631727.dkr.ecr.us-east-2.amazonaws.com}/er-api@$NEW_API"
 kubectl -n "$CI_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null
 trap 'kubectl -n "$CI_NAMESPACE" delete job "$job" --ignore-not-found >/dev/null' EXIT
-kubectl -n "$CI_NAMESPACE" create job "$job" --from=cronjob/er-tenant-drift >/dev/null
-kubectl -n "$CI_NAMESPACE" patch job "$job" --type=json -p '[
-  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"'"$image"'"},
-  {"op":"replace","path":"/spec/template/spec/containers/0/args","value":["active-image-digests"]}
-]' >/dev/null
+# Job pod templates are immutable after creation, and the CronJob's command
+# must not mask the discovery subcommand. Rewrite both before creating it.
+kubectl -n "$CI_NAMESPACE" create job "$job" --from=cronjob/er-tenant-drift \
+	--dry-run=client -o json |
+	python3 -c 'import json, sys
+document = json.load(sys.stdin)
+container = document["spec"]["template"]["spec"]["containers"][0]
+container["image"] = sys.argv[1]
+container["command"] = ["er-server"]
+container["args"] = ["active-image-digests"]
+json.dump(document, sys.stdout)' "$image" |
+	kubectl -n "$CI_NAMESPACE" create -f - >/dev/null
 
 deadline=$((SECONDS + ${PREFLIGHT_TIMEOUT_SECONDS:-300}))
 while :; do

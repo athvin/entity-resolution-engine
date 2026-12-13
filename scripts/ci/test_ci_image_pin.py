@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import os
 import subprocess
 import tempfile
@@ -58,10 +59,13 @@ class ImagePinContract(unittest.TestCase):
             bin_dir = Path(directory) / "bin"
             bin_dir.mkdir()
             log = Path(directory) / "commands"
+            dry_run = '{"spec":{"template":{"spec":{"containers":[{"command":["er-server","migrate-tenants"],"args":[]}]}}}}'
             kubectl = bin_dir / "kubectl"
             kubectl.write_text(f"""#!/bin/sh
 printf '%s\\n' \"$*\" >> '{log}'
 case \"$*\" in
+  *create*--dry-run=client*) printf '%s\\n' '{dry_run}' ;;
+  *create*-f*) cat > '{log}.manifest' ;;
   *status.succeeded*) printf '1\\n' ;;
   *status.failed*) printf '0\\n' ;;
   *logs*) printf 'sha256:{old}\\n' ;;
@@ -89,10 +93,15 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, f"sha256:{old},sha256:{new}")
             commands = log.read_text() + (Path(f"{log}.aws")).read_text()
-            self.assertIn(f"er-api@sha256:{new}", commands)
-            self.assertIn("active-image-digests", commands)
+            self.assertIn("--dry-run=client", commands)
+            self.assertNotIn("patch job", commands)
             self.assertIn(f"imageDigest=sha256:{old}", commands)
             self.assertIn(f"imageDigest=sha256:{new}", commands)
+            manifest = json.loads(Path(f"{log}.manifest").read_text())
+            container = manifest["spec"]["template"]["spec"]["containers"][0]
+            self.assertEqual(container["image"], f"797781631727.dkr.ecr.us-east-2.amazonaws.com/er-api@sha256:{new}")
+            self.assertEqual(container["command"], ["er-server"])
+            self.assertEqual(container["args"], ["active-image-digests"])
 
 
 if __name__ == "__main__":

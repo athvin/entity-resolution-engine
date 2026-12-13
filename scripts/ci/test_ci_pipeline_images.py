@@ -22,6 +22,8 @@ class PipelineImageTests(unittest.TestCase):
             "kubectl",
             'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
             'case "$*" in\n'
+            '  *create*--dry-run=client*) printf \'{"spec":{"template":{"spec":{"containers":[{}]}}}}\n\';;\n'
+            '  *create*-f*) cat > "$CALL_LOG.manifest";;\n'
             '  *status.succeeded*) printf "1\\n";;\n'
             '  *status.failed*) printf "0\\n";;\n'
             '  *logs*) printf "sha256:oldapi\\n";;\n'
