@@ -543,7 +543,7 @@ RETURNING
 
 pub mod read {
     //! @generated query functions for this entity + operation.
-    /// One active job whose immutable image differs from the release about to run destructive schema contract fixups.
+    /// One executing job whose immutable image differs from the release about to run destructive schema contract fixups. Never-started queued rows are excluded; their live tasks are guarded separately.
     #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
     pub struct ActiveImageMismatchRow {
         pub id: String,
@@ -556,7 +556,7 @@ pub mod read {
     ) -> ::std::result::Result<Vec<ActiveImageMismatchRow>, ::tokio_postgres::Error> {
         const SQL: &str = "SELECT id, image_digest
 FROM public.jobs
-WHERE state NOT IN ('succeeded', 'failed', 'canceled')
+WHERE state IN ('dispatching', 'running', 'canceling')
   AND image_digest IS DISTINCT FROM $1
 LIMIT 1
 ";

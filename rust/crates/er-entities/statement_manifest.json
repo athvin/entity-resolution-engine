@@ -8455,7 +8455,7 @@
       "entity": "job",
       "operation": "read",
       "store": "public",
-      "sql": "SELECT id, image_digest\nFROM public.jobs\nWHERE state NOT IN ('succeeded', 'failed', 'canceled')\n  AND image_digest IS DISTINCT FROM $1\nLIMIT 1\n",
+      "sql": "SELECT id, image_digest\nFROM public.jobs\nWHERE state IN ('dispatching', 'running', 'canceling')\n  AND image_digest IS DISTINCT FROM $1\nLIMIT 1\n",
       "params": [
         {
           "name": "expected_image",

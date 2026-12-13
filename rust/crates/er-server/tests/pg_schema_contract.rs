@@ -29,7 +29,7 @@ async fn old_workers_refuse_before_contract_and_current_workers_converge() {
              INSERT INTO public.task_instances \
                 (id, org_id, dataset_id, job_id, task_id, seq, live, state, image_digest) \
              VALUES ('task-contract', 'org-contract', 'dataset-contract', 'job-contract', \
-                     'maintain', 0, true, 'running', NULL); \
+                     'maintain', 0, true, 'queued', NULL); \
              CREATE UNIQUE INDEX jobs_one_active_per_org ON public.jobs (org_id) \
              WHERE state IN ('dispatching','running','canceling'); \
              ALTER TABLE public.orgs ADD CONSTRAINT orgs_contract_probe \
@@ -157,7 +157,15 @@ async fn old_workers_refuse_before_contract_and_current_workers_converge() {
         )
         .await
         .unwrap();
+    client
+        .batch_execute(
+            "INSERT INTO public.jobs \
+                (id, org_id, kind, state, image_digest) \
+             VALUES ('job-queued-contract', 'org-contract', 'org_purge', 'queued', NULL)",
+        )
+        .await
+        .unwrap();
     pg::migrate_contract(&mut client, NEW)
         .await
-        .expect("terminal old workers do not block a later contract");
+        .expect("a never-started row with no live task is not an executing old worker");
 }

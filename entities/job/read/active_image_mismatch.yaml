@@ -1,6 +1,6 @@
 kind: statement
 operation: read
-description: "One active job whose immutable image differs from the release about to run destructive schema contract fixups."
+description: "One executing job whose immutable image differs from the release about to run destructive schema contract fixups. Never-started queued rows are excluded; their live tasks are guarded separately."
 params:
   - { name: expected_image, type: varchar }
 returns:
