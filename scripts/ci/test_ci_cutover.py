@@ -46,11 +46,15 @@ class CutoverTests(unittest.TestCase):
             self.gate.wait_healthy({'old', 'new'})
             sleep.assert_called_once_with(5)
 
-    def test_draining_target_prevents_retirement(self):
-        with patch.object(self.gate, 'targets', return_value={'old': 'draining'}), \
+    def test_draining_target_allows_application_connections_to_finish(self):
+        with patch.object(self.gate, 'targets', return_value={'old': 'draining'}):
+            self.gate.wait_for_deregistration({'old'})
+
+    def test_healthy_old_target_prevents_retirement(self):
+        with patch.object(self.gate, 'targets', return_value={'old': 'healthy'}), \
              patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
             with self.assertRaisesRegex(RuntimeError, 'retain old pods'):
-                self.gate.wait_drained({'old'})
+                self.gate.wait_for_deregistration({'old'})
 
     def test_http_failure_and_generic_200_are_not_readiness(self):
         for response in ['{}\n200', '{"ready":false,"upstream":"ok"}\n200',
@@ -89,7 +93,7 @@ class CutoverTests(unittest.TestCase):
              patch.object(self.gate, 'upgrade', side_effect=lambda c, overlap=False: operations.append((c, overlap))), \
              patch.object(self.gate, 'selected_color', side_effect=['green', 'blue']), \
              patch.object(self.gate, 'verify_public', side_effect=RuntimeError('public 503')), \
-             patch.object(self.gate, 'wait_drained') as drain:
+             patch.object(self.gate, 'wait_for_deregistration') as drain:
             with self.assertRaisesRegex(RuntimeError, 'public 503'):
                 self.gate.execute()
         self.assertEqual(operations, [('healthy', {'old'}), ('blue', True),
@@ -121,7 +125,7 @@ class CutoverTests(unittest.TestCase):
              patch.object(self.gate, 'wait_healthy'), patch.object(self.gate, 'public_ready'), \
              patch.object(self.gate, 'upgrade'), patch.object(self.gate, 'selected_color', return_value='green'), \
              patch.object(self.gate, 'verify_public', side_effect=lambda ips: events.append(('public', ips))), \
-             patch.object(self.gate, 'wait_drained', side_effect=lambda ips: events.append(('drained', ips))):
+             patch.object(self.gate, 'wait_for_deregistration', side_effect=lambda ips: events.append(('drained', ips))):
             self.gate.execute()
         self.assertEqual(events, [('public', {'new'}), ('drained', {'old'})])
         self.assertIn('can now be retired', Path(self.env['GITHUB_STEP_SUMMARY']).read_text())
@@ -287,21 +291,19 @@ class CutoverTests(unittest.TestCase):
         upgrade.assert_called_with('blue')
         self.assertFalse(Path(self.env['GITHUB_STEP_SUMMARY']).exists())
 
-    def test_draining_browser_target_keeps_the_retiring_pod(self):
+    def test_healthy_browser_target_keeps_the_retiring_pod(self):
         gate = self.customer_gate(BROWSER_TARGET_GROUP_ARN='arn:browser')
         def states(group, port):
-            return {'old': 'draining'} if port == 8002 else {}
+            return {'old': 'healthy'} if port == 8002 else {}
         with patch.object(gate, 'targets', side_effect=states), \
              patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
-            with self.assertRaisesRegex(RuntimeError, 'still registered or draining'):
-                gate.wait_drained({'old'})
+            with self.assertRaisesRegex(RuntimeError, 'still serving new requests'):
+                gate.wait_for_deregistration({'old'})
 
-    def test_draining_the_customer_group_keeps_the_retiring_pod(self):
+    def test_draining_customer_group_allows_application_connections_to_finish(self):
         gate = self.customer_gate(LIVE_CUSTOMER='true')
-        with patch.object(gate, 'targets', side_effect=[{}, {'old': 'draining'}]), \
-             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
-            with self.assertRaisesRegex(RuntimeError, 'retain old pods'):
-                gate.wait_drained({'old'})
+        with patch.object(gate, 'targets', side_effect=[{}, {'old': 'draining'}]):
+            gate.wait_for_deregistration({'old'})
 
     def test_customer_hostname_must_serve_the_published_operation(self):
         gate = self.customer_gate()

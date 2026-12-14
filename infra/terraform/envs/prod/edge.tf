@@ -307,9 +307,10 @@ resource "aws_lb_target_group" "web" {
     unhealthy_threshold = 3
   }
 
-  # Matches er-server's delayed SIGTERM: the web container and its upstream
-  # calls drain first, then the API stops accepting new work.
-  deregistration_delay = 45
+  # Matches the one-hour application connection drain: a deregistering target
+  # receives no new requests, while an export already streaming through it can
+  # finish before the old colour's pod is retired.
+  deregistration_delay = 3600
 
   stickiness {
     enabled         = true
@@ -338,7 +339,7 @@ resource "aws_lb_target_group" "customer_api" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 45
+  deregistration_delay = 3600
 
   health_check {
     path                = "/readyz"
@@ -357,7 +358,7 @@ resource "aws_lb_target_group" "browser" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 45
+  deregistration_delay = 3600
 
   health_check {
     path                = "/readyz"
