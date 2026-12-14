@@ -9,6 +9,7 @@
 mod analyze;
 mod catalog;
 mod emit;
+mod index_advice;
 mod manifest;
 mod plan;
 mod planner;
@@ -20,6 +21,10 @@ pub use analyze::{Diagnostic, analyze_catalog, analyze_statement};
 pub use catalog::build_store_catalog;
 pub use datafusion_expr::sqlparser;
 pub use emit::{emit_query_modules, normalized_sql};
+pub use index_advice::{
+    IndexAbstention, IndexAdviceReport, IndexCandidate, index_advice, render_index_advice,
+    render_index_advice_json,
+};
 pub use manifest::{
     ManifestParam, ManifestReturnColumn, ManifestStatement, StatementManifest,
     emit_statement_manifest, statement_manifest,
