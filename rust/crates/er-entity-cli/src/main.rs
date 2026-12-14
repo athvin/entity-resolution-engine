@@ -1,8 +1,8 @@
 //! `er-entity` — the entity-framework CLI.
 //!
 //! `gen` renders the committed artifact tree from `entities/`; `check` proves the
-//! committed tree is current (the stale-output gate CI runs). Later phases add
-//! `diff`, `migrate` and `verify`.
+//! committed tree is current. `index-advice` derives review-only Postgres index
+//! candidates from the same catalog and declared statements.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -117,6 +117,15 @@ enum Command {
         /// Write to this path instead of stdout.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Derive review-only Postgres index candidates from declared SELECT statements.
+    IndexAdvice {
+        /// The repository root (holds `entities/`). Defaults to the current dir.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Emit the deterministic report as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Run the entity-convention rules (the V-rules) on their own, or ask the
     /// registry about itself. `verify` runs the same pass first.
@@ -296,6 +305,20 @@ fn run_erd(root: &Path, out: Option<&Path>) -> Result<()> {
             println!("wrote {}", path.display());
         }
         None => print!("{erd}"),
+    }
+    Ok(())
+}
+
+fn run_index_advice(root: &Path, json: bool) -> Result<()> {
+    let entities_dir = root.join("entities");
+    let catalog = load_catalog(&entities_dir)?;
+    let statements = er_sql_check::load_statements(&entities_dir, &catalog)
+        .context("loading statements for index advice")?;
+    let report = er_sql_check::index_advice(&catalog, &statements);
+    if json {
+        println!("{}", er_sql_check::render_index_advice_json(&report));
+    } else {
+        print!("{}", er_sql_check::render_index_advice(&report));
     }
     Ok(())
 }
@@ -874,6 +897,7 @@ fn main() -> ExitCode {
             allow_breaking,
         } => run_catalog_diff(root, base, store, allow_breaking),
         Command::Erd { root, out } => run_erd(root, out.as_deref()).map(|()| true),
+        Command::IndexAdvice { root, json } => run_index_advice(root, *json).map(|()| true),
         Command::Lint {
             root,
             list,

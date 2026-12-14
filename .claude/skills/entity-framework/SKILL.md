@@ -44,8 +44,9 @@ Everything else is gated — see [references/gates.md](references/gates.md).
 | Engine-internal lake relations (non-entity) | `rust/crates/er-schema/src/model.rs` (the S5 registry) |
 | The analyser + emitter + E0xx rules | `rust/crates/er-sql-check/` |
 | The generator + emitters | `rust/crates/er-entity-gen/` |
-| The CLI (`er-entity gen/check/verify/catalog-diff/diff/migrate/erd`) | `rust/crates/er-entity-cli/` |
+| The CLI (`er-entity gen/check/verify/catalog-diff/diff/migrate/erd/index-advice`) | `rust/crates/er-entity-cli/` |
 | The reconciler (differ + planner + ledger, both stores) | `rust/crates/er-entity-diff/` |
+| Index candidate review and benchmark workflow | [references/index-advice.md](references/index-advice.md) |
 | Full design rationale | [references/entity-framework-design.md](references/entity-framework-design.md) |
 
 Everything under the generated directories is owned by `er-entity gen` —
