@@ -13,7 +13,7 @@ OTHER = "sha256:" + "b" * 64
 
 
 class CandidateImageGate(unittest.TestCase):
-    def run_gate(self, deployment_image=EXPECTED, runtime_image=EXPECTED):
+    def run_gate(self, deployment_image=EXPECTED, runtime_image=EXPECTED, terminating_old=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             deployment = {
@@ -24,8 +24,16 @@ class CandidateImageGate(unittest.TestCase):
                 "spec": {"containers": [{"name": "er-server", "image": f"repo@{deployment_image}"}]},
                 "status": {"phase": "Running", "containerStatuses": [{"name": "er-server", "ready": True, "imageID": f"containerd://{runtime_image}"}]},
             }
+            items = [pod]
+            if terminating_old:
+                old = json.loads(json.dumps(pod))
+                old["metadata"]["name"] = "web-api-blue-old"
+                old["metadata"]["deletionTimestamp"] = "2026-12-14T18:09:00Z"
+                old["spec"]["containers"][0]["image"] = f"repo@{OTHER}"
+                old["status"]["containerStatuses"][0]["imageID"] = f"containerd://{OTHER}"
+                items.append(old)
             (root / "deployment.json").write_text(json.dumps(deployment))
-            (root / "pods.json").write_text(json.dumps({"items": [pod]}))
+            (root / "pods.json").write_text(json.dumps({"items": items}))
             kubectl = root / "kubectl"
             kubectl.write_text(
                 "#!/usr/bin/env bash\n"
@@ -51,6 +59,12 @@ class CandidateImageGate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("web-api-blue-test", result.stdout)
         self.assertIn(EXPECTED, result.stdout)
+
+    def test_terminating_previous_replica_is_ignored(self):
+        result = self.run_gate(terminating_old=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("web-api-blue-test", result.stdout)
+        self.assertNotIn("web-api-blue-old", result.stdout)
 
     def test_declared_image_mismatch_fails_before_cutover(self):
         result = self.run_gate(deployment_image=OTHER)

@@ -36,6 +36,8 @@ print(f"verified candidate Deployment at {expected}")
 
 selected = []
 for pod in pods:
+    if pod.get("metadata", {}).get("deletionTimestamp"):
+        continue
     labels = pod.get("metadata", {}).get("labels", {})
     if labels.get("app.kubernetes.io/name") == "web-api" and labels.get("er.dupezero.com/color") == target:
         selected.append(pod)
