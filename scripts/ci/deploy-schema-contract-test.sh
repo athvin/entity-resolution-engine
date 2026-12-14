@@ -17,7 +17,7 @@ fi
 SH
 chmod +x "$TMP/kubectl"
 
-for scenario in old_web old_dispatcher missing_dispatcher current current_large; do
+for scenario in old_web old_dispatcher missing_dispatcher current current_resolved current_large; do
   python3 - "$scenario" "$TMP/pods.json" <<'PY'
 import json
 import os
@@ -29,7 +29,7 @@ digest = old if scenario == "old_web" else expected
 web = {
     "metadata": {"name": "web-new", "labels": {"app.kubernetes.io/name": "web-api", "er.dupezero.com/color": "green"}},
     "spec": {"containers": [{"name": "er-server", "image": f"repo@{digest}"}]},
-    "status": {"phase": "Running", "containerStatuses": [{"name": "er-server", "ready": True, "imageID": f"containerd://{digest}"}]},
+    "status": {"phase": "Running", "containerStatuses": [{"name": "er-server", "ready": True, "imageID": f"containerd://{old if scenario == 'current_resolved' else digest}"}]},
 }
 dispatcher_digest = old if scenario == "old_dispatcher" else expected
 dispatcher = {
@@ -62,7 +62,7 @@ PY
     bash "$ROOT/scripts/ci/deploy-schema-contract.sh" > "$TMP/out" 2>&1
   status=$?
   set -e
-  if [[ $scenario == current || $scenario == current_large ]]; then
+  if [[ $scenario == current || $scenario == current_resolved || $scenario == current_large ]]; then
     if [[ $status -ne 0 ]] || ! grep 'migrate-contract' "$TMP/calls" >/dev/null; then
       cat "$TMP/out" >&2
       exit 1

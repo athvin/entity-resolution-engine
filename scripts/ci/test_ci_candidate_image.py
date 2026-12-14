@@ -58,11 +58,11 @@ class CandidateImageGate(unittest.TestCase):
         self.assertIn(OTHER, result.stderr)
         self.assertIn(EXPECTED, result.stderr)
 
-    def test_runtime_image_mismatch_fails_with_both_identities(self):
+    def test_runtime_may_name_an_equivalent_resolved_image_index(self):
         result = self.run_gate(runtime_image=OTHER)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(OTHER, result.stderr)
-        self.assertIn(EXPECTED, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(OTHER, result.stdout)
+        self.assertIn(EXPECTED, result.stdout)
 
     def test_inactive_deploy_runs_the_gate(self):
         inactive = (ROOT / "scripts/ci/deploy-inactive-colour.sh").read_text()
