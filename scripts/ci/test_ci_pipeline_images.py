@@ -28,6 +28,8 @@ class PipelineImageTests(unittest.TestCase):
             '  *status.failed*) printf "0\\n";;\n'
             '  *logs*) printf "sha256:oldapi\\n";;\n'
             '  *workspace-assets*) printf "registry/er-workspace-assets@sha256:newassets\\n";;\n'
+            '  *"get deploy/web-api-green -o json"*) printf \'{"spec":{"template":{"spec":{"containers":[{"name":"er-server","image":"registry/er-api@sha256:newapi"}]}}}}\\n\';;\n'
+            '  *"get pods -o json"*) printf \'{"items":[{"metadata":{"name":"candidate","labels":{"app.kubernetes.io/name":"web-api","er.dupezero.com/color":"green"}},"spec":{"containers":[{"name":"er-server","image":"registry/er-api@sha256:newapi"}]},"status":{"phase":"Running","containerStatuses":[{"name":"er-server","ready":true,"imageID":"containerd://sha256:newapi"}]}}]}\\n\';;\n'
             'esac\n',
         )
         self.executable("aws", 'exit 0\n')
@@ -89,6 +91,8 @@ class PipelineImageTests(unittest.TestCase):
             '  *status.failed*) printf "0\\n";;\n'
             '  *logs*) printf "\\n";;\n'
             '  *workspace-assets*) printf "registry/er-workspace-assets@sha256:newassets\\n";;\n'
+            '  *"get deploy/web-api-green -o json"*) printf \'{"spec":{"template":{"spec":{"containers":[{"name":"er-server","image":"registry/er-api@sha256:newapi"}]}}}}\\n\';;\n'
+            '  *"get pods -o json"*) printf \'{"items":[{"metadata":{"name":"candidate","labels":{"app.kubernetes.io/name":"web-api","er.dupezero.com/color":"green"}},"spec":{"containers":[{"name":"er-server","image":"registry/er-api@sha256:newapi"}]},"status":{"phase":"Running","containerStatuses":[{"name":"er-server","ready":true,"imageID":"containerd://sha256:newapi"}]}}]}\\n\';;\n'
             'esac\n',
         )
         result = self.run_script("deploy-inactive-colour.sh", self.environment())
