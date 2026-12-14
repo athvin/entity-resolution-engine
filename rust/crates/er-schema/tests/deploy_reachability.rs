@@ -77,6 +77,7 @@ fn images_push_paths_cover_every_platform_surface() {
         "scripts/dev_env.sh",
         "scripts/obs_up.sh",
         "scripts/ci/deploy-*.sh",
+        "scripts/ci/deploy-probe.mjs",
         ".github/workflows/deploy.yml",
     ] {
         assert!(
