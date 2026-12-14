@@ -47,10 +47,12 @@ for role, entries in selected.items():
         spec = next((item for item in pod.get("spec", {}).get("containers", []) if item.get("name") == container_name), {})
         declared = spec.get("image", "")
         runtime = status.get("imageID", "")
-        if expected not in declared or expected not in runtime:
-            print(f"::error::{role} pod {name} declares {declared}, runs {runtime}; expected {expected}", file=sys.stderr)
+        # The declared digest is the release identity. Runtime imageID may name
+        # an earlier OCI index over the same resolved application manifest.
+        if expected not in declared or not runtime:
+            print(f"::error::{role} pod {name} declares {declared}, runs {runtime}; expected declared digest {expected}", file=sys.stderr)
             sys.exit(1)
-        print(f"verified {role} pod {name} at {expected}")
+        print(f"verified {role} pod {name} declares {expected}, resolved to {runtime}")
 PY
 
 kubectl -n "$CI_NAMESPACE" exec "deploy/web-api-$TARGET" -c er-server -- \

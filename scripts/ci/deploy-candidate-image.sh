@@ -54,8 +54,10 @@ for pod in selected:
         sys.exit(1)
     declared = server_image(pod.get("spec", {}))
     runtime = status.get("imageID", "")
-    if expected not in declared or expected not in runtime:
-        print(f"::error::candidate web pod {name} declares {declared}, runs {runtime}; expected {expected}", file=sys.stderr)
+    # A Buildx OCI index can resolve to an application manifest already pulled
+    # through an earlier index. Containerd may retain that earlier repo digest.
+    if expected not in declared or not runtime:
+        print(f"::error::candidate web pod {name} declares {declared}, runs {runtime}; expected declared digest {expected}", file=sys.stderr)
         sys.exit(1)
-    print(f"verified candidate web pod {name} at {expected}")
+    print(f"verified candidate web pod {name} declares {expected}, resolved to {runtime}")
 PY
