@@ -144,6 +144,11 @@ class PipelineImageTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("demo/default breaking retype", result.stdout)
         self.assertEqual(self.log.read_text().count("delete job"), 1, "only the stale-job cleanup runs")
+    def test_manual_deploy_can_use_current_automation_for_an_older_image(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        self.assertIn("automation_sha:", workflow)
+        self.assertIn("ref: ${{ github.event.inputs.automation_sha || env.DEPLOY_SHA }}", workflow)
+
     def test_read_colour_exports_the_live_api_digest(self):
         self.executable(
             "kubectl",

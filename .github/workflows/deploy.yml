@@ -84,6 +84,12 @@ on:
       sha:
         description: Commit sha to deploy (must already be built in ECR)
         required: true
+      automation_sha:
+        description: >-
+          Optional commit whose deploy automation to use, defaulting to sha.
+          Use current automation when an older release's own workflow is incompatible.
+        required: false
+        default: ""
       api_break_ok:
         description: >-
           Prod only. A reason to release a public-contract BREAK anyway — a
@@ -162,7 +168,7 @@ jobs:
         run: echo "deploying $DEPLOY_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.DEPLOY_SHA }}
+          ref: ${{ github.event.inputs.automation_sha || env.DEPLOY_SHA }}
           # Full history, because the staleness guard in "Resolve image
           # digests" runs `git diff <the sha the reused image was built
           # from>..<DEPLOY_SHA>`. The default depth of 1 clones a single
@@ -455,7 +461,7 @@ jobs:
         run: echo "deploying $DEPLOY_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.DEPLOY_SHA }}
+          ref: ${{ github.event.inputs.automation_sha || env.DEPLOY_SHA }}
           # Full history for the staleness guard — same reason as dev.
           fetch-depth: 0
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
