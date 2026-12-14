@@ -81,6 +81,28 @@ impl MailDelivery {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            job_id: row.try_get("job_id")?,
+            org_id: row.try_get("org_id")?,
+            recipient: row.try_get("recipient")?,
+            template: row.try_get("template")?,
+            params: row.try_get("params")?,
+            state: row.try_get("state")?,
+            attempt: row.try_get("attempt")?,
+            max_attempts: row.try_get("max_attempts")?,
+            next_attempt_at: row.try_get("next_attempt_at")?,
+            error: row.try_get("error")?,
+            sent_at: row.try_get("sent_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -121,25 +143,11 @@ RETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_a
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MailDelivery {
-                id: row.get("id"),
-                job_id: row.get("job_id"),
-                org_id: row.get("org_id"),
-                recipient: row.get("recipient"),
-                template: row.get("template"),
-                params: row.get("params"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                error: row.get("error"),
-                sent_at: row.get("sent_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MailDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -173,25 +181,11 @@ RETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_a
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MailDelivery {
-                id: row.get("id"),
-                job_id: row.get("job_id"),
-                org_id: row.get("org_id"),
-                recipient: row.get("recipient"),
-                template: row.get("template"),
-                params: row.get("params"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                error: row.get("error"),
-                sent_at: row.get("sent_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MailDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Record a mail transport result. Retryable failures remain pending with bounded exponential backoff; accepted mail is terminal.
@@ -237,24 +231,10 @@ RETURNING id, job_id, org_id, recipient, template, params, state, attempt, max_a
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MailDelivery {
-                id: row.get("id"),
-                job_id: row.get("job_id"),
-                org_id: row.get("org_id"),
-                recipient: row.get("recipient"),
-                template: row.get("template"),
-                params: row.get("params"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                error: row.get("error"),
-                sent_at: row.get("sent_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MailDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

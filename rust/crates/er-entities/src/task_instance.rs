@@ -625,6 +625,61 @@ impl TaskInstance {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            job_id: row.try_get("job_id")?,
+            task_id: row.try_get("task_id")?,
+            seq: row.try_get("seq")?,
+            try_number: row.try_get("try_number")?,
+            live: row.try_get("live")?,
+            archived_reason: row.try_get("archived_reason")?,
+            kind: row.try_get("kind")?,
+            state: row.try_get("state")?,
+            trigger_rule: row.try_get("trigger_rule")?,
+            upstream: row.try_get("upstream")?,
+            teardown: row.try_get("teardown")?,
+            segment: row.try_get("segment")?,
+            resource_class: row.try_get("resource_class")?,
+            next_resource_class: row.try_get("next_resource_class")?,
+            escalated_from: row.try_get("escalated_from")?,
+            max_tries: row.try_get("max_tries")?,
+            launches: row.try_get("launches")?,
+            max_launches: row.try_get("max_launches")?,
+            not_before: row.try_get("not_before")?,
+            input: row.try_get("input")?,
+            output: row.try_get("output")?,
+            outcome: row.try_get("outcome")?,
+            exit_code: row.try_get("exit_code")?,
+            termination_reason: row.try_get("termination_reason")?,
+            error_class: row.try_get("error_class")?,
+            error_detail: row.try_get("error_detail")?,
+            owner_epoch: row.try_get("owner_epoch")?,
+            k8s_job_name: row.try_get("k8s_job_name")?,
+            pod_name: row.try_get("pod_name")?,
+            pod_uid: row.try_get("pod_uid")?,
+            node_name: row.try_get("node_name")?,
+            image_digest: row.try_get("image_digest")?,
+            snapshot_start: row.try_get("snapshot_start")?,
+            snapshot_end: row.try_get("snapshot_end")?,
+            counters: row.try_get("counters")?,
+            trace_context: row.try_get("trace_context")?,
+            token_hash: row.try_get("token_hash")?,
+            scheduled_at: row.try_get("scheduled_at")?,
+            queued_at: row.try_get("queued_at")?,
+            started_at: row.try_get("started_at")?,
+            heartbeat_at: row.try_get("heartbeat_at")?,
+            finished_at: row.try_get("finished_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -716,58 +771,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// fail_or_retry's second half, run in the same transaction when the archive came back live IS NULL: insert the next try with Airflow's budget arithmetic, deterministic hash jitter in [min, 2*min), and the OOM class escalation. The id is the SQL mirror of er_ids::natural_id — a class change invalidates the segment, which the launcher re-derives (§4.5).
@@ -865,58 +873,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One row per compiled node, inserted in the planning transaction; idempotent on the attempt key, so re-planning after a clear inserts nothing for rows that exist (§4.5).
@@ -1030,58 +991,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -1199,58 +1113,11 @@ ORDER BY seq, try_number
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every finished pod attempt with a node, in a time window, across tenants — what the cost roll-up (#667) attributes instance cost to. An operator-side read: the roll-up runs as a deployment job, never on a tenant's request.
@@ -1386,58 +1253,11 @@ ORDER BY job_id, seq
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Current live pod-task claims by resource class, including launch and cancellation waits. Archived tries and dispatcher-local control tasks do not occupy runner capacity.
@@ -1559,58 +1379,11 @@ ORDER BY ti.try_number DESC
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The zombie sweep's candidates (§5.7): running pod rows of this dispatcher epoch whose heartbeat is older than the bound. The in-process reporter's rows are excluded — the dispatcher IS their process.
@@ -1687,58 +1460,11 @@ ORDER BY heartbeat_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -1817,58 +1543,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The fused pod's hand-off from member k to k+1, run by the finish handler in the same transaction immediately after finish.sql for k — finish first, advance second, so the one-pod index sees k leave its predicate before k+1 enters it (§3.7).
@@ -1976,58 +1655,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The clear's terminal arm: archive the terminal row (reason cleared); insert_cleared_try then mints the successor with a re-based budget (§4.5).
@@ -2104,58 +1736,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// complete_restart's first half, run by the watch once the pod of a restarting row is terminal: the operator's clear wins whatever the old pod reported — evidence kept, error_class stays NULL, no try charged (§4.5).
@@ -2244,58 +1829,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// fail_or_retry's first half: archive the live row forced to a failure-like terminal state ($terminal_state: failed | timed_out) whether or not a successor is inserted, so history reads correctly; a retryable failure within budget archives with reason retry (§4.5).
@@ -2397,58 +1935,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The cancel sweep's live arm: the write-ahead marker before a row's Job is revoked and deleted; settled to canceled only when the watch reports the pod gone (§5.6).
@@ -2522,58 +2013,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The cancel sweep's pending arm: every pending non-teardown row dies directly; the teardown finish stays, becomes ready once every upstream is terminal, and is claimable under canceling (§5.6).
@@ -2647,58 +2091,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Capacity is never a tenant's failure and spends no budget: a quota refusal or a long Unschedulable returns the row to scheduled with launches refunded, so the next claim re-derives the same Job name (§4.5).
@@ -2788,58 +2185,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6).
@@ -2921,58 +2271,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The launcher's SKIP LOCKED hand-out (write-ahead: the launch is counted and the Job name written before any Kubernetes call). Honours the one-pod-per-tenant slot and the in-flight cap; locks only the task row so a concurrent heartbeat holding the job row neither blocks nor skips it (§4.5).
@@ -3077,58 +2380,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The pod's terminal success report, after its last lake commit, guarded so a late report never overwrites a cancel, a clear or a timeout; the fallback token is nulled here (§4.5).
@@ -3228,58 +2484,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The control-task success report, fenced by kind and the dispatcher epoch (the control analogue of the pod fence), so finish.sql and heartbeat.sql can never match a control row (§4.5).
@@ -3373,58 +2582,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The 30 s liveness report from the pod's side thread. Zero rows sets the pod's fence flag: the task checks it before its last write-back and rolls back instead of committing (§4.5).
@@ -3502,58 +2664,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The readiness evaluator's verdict: the trigger rule fired, the whole work order (pins, plan, params) is written whole — never merged. The clear_number predicate is belt and braces under the job-row lock (§4.5).
@@ -3632,58 +2747,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The pod's interrupted record (SIGTERM, fence): the counters and the reason, no state change — the row keeps its state until the watch rules on the platform's evidence (§4.5).
@@ -3766,58 +2834,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The can-never-fire verdict ($state: upstream_failed | upstream_skipped | canceled): a terminal propagation recorded by the readiness pass; the graph is the authority, SQL only records it (§5.3).
@@ -3896,58 +2917,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// What the watch writes on a row that already has its verdict: the observed exit code and termination reason of a pod that reached a terminal phase after finish landed. Evidence, never a verdict (§6.5).
@@ -4037,58 +3011,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A pod that never ran user code, or was disrupted while running: back to scheduled within the infrastructure budget, no try spent. Zero rows means a stale launch (no-op) or an exhausted budget — the handler re-reads and fails the try with error_class infrastructure at the cap (§4.5).
@@ -4178,58 +3105,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The clear's pending arm: reset in place with no pin and a re-based budget — no try was consumed, so no row rotates. This is what stops a scheduled downstream, pinned to a snapshot the operator just discarded, from launching first (§4.5).
@@ -4323,58 +3203,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The clear's live arm: a cleared queued or running row goes to restarting (the write-ahead marker); its Job is revoked and deleted, and the watch rotates the row once the pod is gone (§4.5).
@@ -4454,58 +3287,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A canceling row settles to canceled when the watch reports the pod gone (or, for a control row, when its body has returned); the org slot is released only then (§5.6).
@@ -4594,58 +3380,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The pod's first report (queued -> running), or an idempotent retry from the same pod while running. A retry preserves the original identity and timestamps. Zero rows means the pod is stale — a different launch, a finished attempt, a canceled one — and it exits 3 after logging why (§4.5).
@@ -4744,57 +3483,10 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

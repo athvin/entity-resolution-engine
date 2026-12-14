@@ -57,6 +57,25 @@ impl SalesforceConnection {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            name: row.try_get("name")?,
+            instance_url: row.try_get("instance_url")?,
+            auth_kind: row.try_get("auth_kind")?,
+            client_id: row.try_get("client_id")?,
+            client_secret: row.try_get("client_secret")?,
+            api_version: row.try_get("api_version")?,
+            active: row.try_get("active")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -146,22 +165,11 @@ WHERE org_id = $1 AND id = $2 AND active
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SalesforceConnection {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                instance_url: row.get("instance_url"),
-                auth_kind: row.get("auth_kind"),
-                client_id: row.get("client_id"),
-                client_secret: row.get("client_secret"),
-                api_version: row.get("api_version"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SalesforceConnection::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// An org's active connections, oldest first. Returns the full entity because returns: entity is the whole column set by rule; the API projection (pg::list_salesforce_connections) drops the client secret, the same split webhook listing makes.
@@ -197,22 +205,11 @@ ORDER BY created_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SalesforceConnection {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                instance_url: row.get("instance_url"),
-                auth_kind: row.get("auth_kind"),
-                client_id: row.get("client_id"),
-                client_secret: row.get("client_secret"),
-                api_version: row.get("api_version"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SalesforceConnection::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

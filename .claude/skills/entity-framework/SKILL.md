@@ -51,6 +51,9 @@ Everything else is gated — see [references/gates.md](references/gates.md).
 
 Everything under the generated directories is owned by `er-entity gen` —
 hand-edits are overwritten, and files gen did not emit fail `check` as orphans.
+Generation preserves the mtimes of byte-identical outputs and writes only real
+changes. Formatter failures are fatal and name the affected output; both `gen`
+and `verify` use the same fallible canonicalization.
 
 ## Making a change: definition first
 

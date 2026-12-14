@@ -66,6 +66,23 @@ impl TenantSchemaState {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            catalog_hash: row.try_get("catalog_hash")?,
+            status: row.try_get("status")?,
+            detail: row.try_get("detail")?,
+            checked_at: row.try_get("checked_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -172,19 +189,10 @@ ORDER BY org_id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TenantSchemaState {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                catalog_hash: row.get("catalog_hash"),
-                status: row.get("status"),
-                detail: row.get("detail"),
-                checked_at: row.get("checked_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TenantSchemaState::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

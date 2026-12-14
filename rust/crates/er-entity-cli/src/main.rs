@@ -16,31 +16,39 @@ use er_entity_gen::{GeneratedTree, generate};
 use er_entity_spec::Catalog;
 
 /// Run a `.rs` file's contents through `rustfmt` so the committed generated tree is
-/// always `cargo fmt`-clean. Non-Rust files pass through unchanged; if `rustfmt` is
-/// unavailable or errors, the unformatted source is used (and `check` stays
-/// consistent because it formats the same way).
-fn canonicalize(path: &Path, contents: &str) -> String {
+/// always `cargo fmt`-clean. Non-Rust files pass through unchanged. Formatter
+/// failures name the affected output and include the formatter's diagnostics.
+fn canonicalize(path: &Path, contents: &str) -> Result<String> {
     if path.extension().is_none_or(|e| e != "rs") {
-        return contents.to_string();
+        return Ok(contents.to_string());
     }
-    let child = ProcCommand::new("rustfmt")
+    let mut child = ProcCommand::new("rustfmt")
         .args(["--edition", "2024", "--emit", "stdout"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return contents.to_string();
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(contents.as_bytes());
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("starting rustfmt for {}", path.display()))?;
+    let write_error = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(contents.as_bytes()));
+    let out = child
+        .wait_with_output()
+        .with_context(|| format!("running rustfmt for {}", path.display()))?;
+    if !out.status.success() {
+        anyhow::bail!(
+            "rustfmt failed for {} with {}\n{}",
+            path.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
-    match child.wait_with_output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8(out.stdout).unwrap_or_else(|_| contents.to_string())
-        }
-        _ => contents.to_string(),
+    if let Some(result) = write_error {
+        result.with_context(|| format!("sending {} to rustfmt", path.display()))?;
     }
+    String::from_utf8(out.stdout)
+        .with_context(|| format!("rustfmt produced non-UTF-8 output for {}", path.display()))
 }
 
 #[derive(Parser)]
@@ -394,15 +402,23 @@ fn append_web_queries(
 
 fn run_gen(root: &Path) -> Result<()> {
     let tree = load_tree(root)?;
+    let mut written = 0;
+    let mut unchanged = 0;
     for file in &tree.files {
         let dest = root.join(&file.path);
+        let contents = canonicalize(&file.path, &file.contents)?;
+        if fs::read(&dest).is_ok_and(|current| current == contents.as_bytes()) {
+            unchanged += 1;
+            continue;
+        }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
-        let contents = canonicalize(&file.path, &file.contents);
         fs::write(&dest, &contents).with_context(|| format!("writing {}", dest.display()))?;
         println!("wrote {}", file.path.display());
+        written += 1;
     }
+    println!("er-entity gen: {written} file(s) written, {unchanged} unchanged");
     Ok(())
 }
 
@@ -412,7 +428,7 @@ fn run_check(root: &Path) -> Result<bool> {
     for file in &tree.files {
         let dest = root.join(&file.path);
         let current = fs::read_to_string(&dest).ok();
-        let expected = canonicalize(&file.path, &file.contents);
+        let expected = canonicalize(&file.path, &file.contents)?;
         if current.as_deref() != Some(expected.as_str()) {
             stale.push(file.path.display().to_string());
         }

@@ -183,6 +183,29 @@ impl Dataset {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            name: row.try_get("name")?,
+            display_name: row.try_get("display_name")?,
+            entity_type: row.try_get("entity_type")?,
+            config_path: row.try_get("config_path")?,
+            env: row.try_get("env")?,
+            drop_root: row.try_get("drop_root")?,
+            s3_ingest_bucket: row.try_get("s3_ingest_bucket")?,
+            s3_ingest_prefix: row.try_get("s3_ingest_prefix")?,
+            active_config_version: row.try_get("active_config_version")?,
+            state: row.try_get("state")?,
+            sample: row.try_get("sample")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -286,26 +309,11 @@ WHERE id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Dataset {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                entity_type: row.get("entity_type"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                sample: row.get("sample"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Dataset::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One dataset by its org and name: the dataset_or_404 lookup every dataset-scoped handler runs.
@@ -345,26 +353,11 @@ WHERE org_id = $1 AND name = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Dataset {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                entity_type: row.get("entity_type"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                sample: row.get("sample"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Dataset::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every dataset of one org, name-ordered (the dataset list and the per-org sweeps).
@@ -404,26 +397,11 @@ ORDER BY name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Dataset {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                entity_type: row.get("entity_type"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                sample: row.get("sample"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Dataset::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Check the active version and serialize source draft requests with changes to the dataset’s active version.
@@ -463,26 +441,11 @@ FOR NO KEY UPDATE
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Dataset {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                entity_type: row.get("entity_type"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                sample: row.get("sample"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Dataset::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

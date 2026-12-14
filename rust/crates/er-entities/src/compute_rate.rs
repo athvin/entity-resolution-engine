@@ -66,6 +66,23 @@ impl ComputeRate {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            resource_class: row.try_get("resource_class")?,
+            billing_period: row.try_get("billing_period")?,
+            usd_per_pod_hour: row.try_get("usd_per_pod_hour")?,
+            attempt_hours: row.try_get("attempt_hours")?,
+            billed_usd: row.try_get("billed_usd")?,
+            instances: row.try_get("instances")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -116,20 +133,11 @@ RETURNING id, resource_class, billing_period, usd_per_pod_hour, attempt_hours, b
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ComputeRate {
-                id: row.get("id"),
-                resource_class: row.get("resource_class"),
-                billing_period: row.get("billing_period"),
-                usd_per_pod_hour: row.get("usd_per_pod_hour"),
-                attempt_hours: row.get("attempt_hours"),
-                billed_usd: row.get("billed_usd"),
-                instances: row.get("instances"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ComputeRate::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -157,19 +165,10 @@ ORDER BY resource_class
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ComputeRate {
-                id: row.get("id"),
-                resource_class: row.get("resource_class"),
-                billing_period: row.get("billing_period"),
-                usd_per_pod_hour: row.get("usd_per_pod_hour"),
-                attempt_hours: row.get("attempt_hours"),
-                billed_usd: row.get("billed_usd"),
-                instances: row.get("instances"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ComputeRate::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

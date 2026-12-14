@@ -139,6 +139,27 @@ impl ConfigVersion {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            version: row.try_get("version")?,
+            yaml: row.try_get("yaml")?,
+            config_hash: row.try_get("config_hash")?,
+            state: row.try_get("state")?,
+            tier: row.try_get("tier")?,
+            created_by: row.try_get("created_by")?,
+            source_draft_fingerprint: row.try_get("source_draft_fingerprint")?,
+            created_at: row.try_get("created_at")?,
+            published_at: row.try_get("published_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -200,24 +221,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConfigVersion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                version: row.get("version"),
-                yaml: row.get("yaml"),
-                config_hash: row.get("config_hash"),
-                state: row.get("state"),
-                tier: row.get("tier"),
-                created_by: row.get("created_by"),
-                source_draft_fingerprint: row.get("source_draft_fingerprint"),
-                created_at: row.get("created_at"),
-                published_at: row.get("published_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConfigVersion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -259,24 +267,11 @@ WHERE dataset_id = $1 AND source_draft_fingerprint = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConfigVersion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                version: row.get("version"),
-                yaml: row.get("yaml"),
-                config_hash: row.get("config_hash"),
-                state: row.get("state"),
-                tier: row.get("tier"),
-                created_by: row.get("created_by"),
-                source_draft_fingerprint: row.get("source_draft_fingerprint"),
-                created_at: row.get("created_at"),
-                published_at: row.get("published_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConfigVersion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One config version with its yaml body.
@@ -315,24 +310,11 @@ WHERE dataset_id = $1 AND version = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConfigVersion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                version: row.get("version"),
-                yaml: row.get("yaml"),
-                config_hash: row.get("config_hash"),
-                state: row.get("state"),
-                tier: row.get("tier"),
-                created_by: row.get("created_by"),
-                source_draft_fingerprint: row.get("source_draft_fingerprint"),
-                created_at: row.get("created_at"),
-                published_at: row.get("published_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConfigVersion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A dataset's config versions, newest first.
@@ -370,24 +352,11 @@ ORDER BY version DESC
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConfigVersion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                version: row.get("version"),
-                yaml: row.get("yaml"),
-                config_hash: row.get("config_hash"),
-                state: row.get("state"),
-                tier: row.get("tier"),
-                created_by: row.get("created_by"),
-                source_draft_fingerprint: row.get("source_draft_fingerprint"),
-                created_at: row.get("created_at"),
-                published_at: row.get("published_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConfigVersion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

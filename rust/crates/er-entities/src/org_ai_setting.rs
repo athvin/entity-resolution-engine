@@ -48,6 +48,22 @@ impl OrgAiSetting {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            enabled: row.try_get("enabled")?,
+            model: row.try_get("model")?,
+            own_key: row.try_get("own_key")?,
+            updated_by: row.try_get("updated_by")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -134,19 +150,11 @@ RETURNING id, org_id, enabled, model, own_key, updated_by, created_at, updated_a
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::OrgAiSetting {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                enabled: row.get("enabled"),
-                model: row.get("model"),
-                own_key: row.get("own_key"),
-                updated_by: row.get("updated_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::OrgAiSetting::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -174,18 +182,10 @@ WHERE org_id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::OrgAiSetting {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                enabled: row.get("enabled"),
-                model: row.get("model"),
-                own_key: row.get("own_key"),
-                updated_by: row.get("updated_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::OrgAiSetting::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

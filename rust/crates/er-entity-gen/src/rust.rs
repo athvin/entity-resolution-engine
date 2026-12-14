@@ -217,6 +217,18 @@ pub fn emit_module(entity: &Entity) -> Result<String, ConvertError> {
     if entity.has_wire(Wire::Arrow) {
         emit_arrow_schema(&mut out, entity, store_qualifier);
     }
+    if entity.has_store(Store::Postgres) {
+        out.push_str(
+            "    /// Decode a control-plane row, returning an error for missing or incompatible columns.\n    pub fn from_postgres_row(\n        row: &::tokio_postgres::Row,\n    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {\n        Ok(Self {\n",
+        );
+        for column in &entity.columns {
+            out.push_str(&format!(
+                "            {}: row.try_get(\"{}\")?,\n",
+                column.name, column.name
+            ));
+        }
+        out.push_str("        })\n    }\n");
+    }
     out.push_str("}\n");
 
     // The bulk-append primitive — only for lake entities that ask for it.

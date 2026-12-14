@@ -105,6 +105,36 @@ impl LeadConversion {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            entity_id: row.try_get("entity_id")?,
+            lead_external_id: row.try_get("lead_external_id")?,
+            lead_record_key: row.try_get("lead_record_key")?,
+            lead_modstamp: row.try_get("lead_modstamp")?,
+            contact_external_id: row.try_get("contact_external_id")?,
+            contact_record_key: row.try_get("contact_record_key")?,
+            contact_modstamp: row.try_get("contact_modstamp")?,
+            fingerprint: row.try_get("fingerprint")?,
+            lake_snapshot: row.try_get("lake_snapshot")?,
+            origin_run_id: row.try_get("origin_run_id")?,
+            lead_writeback_policy_id: row.try_get("lead_writeback_policy_id")?,
+            contact_writeback_policy_id: row.try_get("contact_writeback_policy_id")?,
+            status: row.try_get("status")?,
+            decided_by: row.try_get("decided_by")?,
+            decided_at: row.try_get("decided_at")?,
+            decision_reason: row.try_get("decision_reason")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -176,33 +206,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, entity_id, lead_exte
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -232,33 +240,11 @@ WHERE id = $1 AND org_id = $2 AND dataset_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A page of a dataset's conversion proposals.
@@ -294,33 +280,11 @@ LIMIT $5
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Approved conversions no apply has begun.
@@ -351,33 +315,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -428,33 +370,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, entity_id, lead_exte
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Supersede a Lead's other planned conversions.
@@ -490,32 +410,10 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, entity_id, lead_exte
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::LeadConversion {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                entity_id: row.get("entity_id"),
-                lead_external_id: row.get("lead_external_id"),
-                lead_record_key: row.get("lead_record_key"),
-                lead_modstamp: row.get("lead_modstamp"),
-                contact_external_id: row.get("contact_external_id"),
-                contact_record_key: row.get("contact_record_key"),
-                contact_modstamp: row.get("contact_modstamp"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                lead_writeback_policy_id: row.get("lead_writeback_policy_id"),
-                contact_writeback_policy_id: row.get("contact_writeback_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::LeadConversion::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

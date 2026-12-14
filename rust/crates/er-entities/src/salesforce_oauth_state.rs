@@ -60,6 +60,26 @@ impl SalesforceOauthState {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            state_sha256: row.try_get("state_sha256")?,
+            code_verifier: row.try_get("code_verifier")?,
+            redirect_uri: row.try_get("redirect_uri")?,
+            allow_automatic: row.try_get("allow_automatic")?,
+            requested_by: row.try_get("requested_by")?,
+            expires_at: row.try_get("expires_at")?,
+            consumed_at: row.try_get("consumed_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -160,22 +180,10 @@ RETURNING id, org_id, salesforce_connection_id, state_sha256, code_verifier, red
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SalesforceOauthState {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                state_sha256: row.get("state_sha256"),
-                code_verifier: row.get("code_verifier"),
-                redirect_uri: row.get("redirect_uri"),
-                allow_automatic: row.get("allow_automatic"),
-                requested_by: row.get("requested_by"),
-                expires_at: row.get("expires_at"),
-                consumed_at: row.get("consumed_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SalesforceOauthState::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

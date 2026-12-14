@@ -174,6 +174,38 @@ impl ResultDelivery {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            dataset_binding_id: row.try_get("dataset_binding_id")?,
+            connection_id: row.try_get("connection_id")?,
+            run_id: row.try_get("run_id")?,
+            kind: row.try_get("kind")?,
+            format: row.try_get("format")?,
+            snapshot: row.try_get("snapshot")?,
+            config_version: row.try_get("config_version")?,
+            delivery_trigger: row.try_get("delivery_trigger")?,
+            state: row.try_get("state")?,
+            attempts: row.try_get("attempts")?,
+            job_id: row.try_get("job_id")?,
+            object_key: row.try_get("object_key")?,
+            manifest_key: row.try_get("manifest_key")?,
+            rows: row.try_get("rows")?,
+            bytes: row.try_get("bytes")?,
+            sha256: row.try_get("sha256")?,
+            error_class: row.try_get("error_class")?,
+            error_detail: row.try_get("error_detail")?,
+            sent_at: row.try_get("sent_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -243,35 +275,11 @@ RETURNING id, org_id, dataset_id, dataset_binding_id, connection_id, run_id, kin
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ResultDelivery {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                dataset_binding_id: row.get("dataset_binding_id"),
-                connection_id: row.get("connection_id"),
-                run_id: row.get("run_id"),
-                kind: row.get("kind"),
-                format: row.get("format"),
-                snapshot: row.get("snapshot"),
-                config_version: row.get("config_version"),
-                delivery_trigger: row.get("delivery_trigger"),
-                state: row.get("state"),
-                attempts: row.get("attempts"),
-                job_id: row.get("job_id"),
-                object_key: row.get("object_key"),
-                manifest_key: row.get("manifest_key"),
-                rows: row.get("rows"),
-                bytes: row.get("bytes"),
-                sha256: row.get("sha256"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                sent_at: row.get("sent_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ResultDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

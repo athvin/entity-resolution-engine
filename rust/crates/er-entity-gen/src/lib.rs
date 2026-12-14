@@ -487,6 +487,16 @@ mod tests {
     }
 
     #[test]
+    fn postgres_entity_decoding_is_fallible() {
+        let mut entity = golden();
+        entity.generate.stores = vec![Store::Postgres];
+        let module = emit_rust_module(&entity).unwrap();
+        assert!(module.contains("pub fn from_postgres_row("));
+        assert!(module.contains("id: row.try_get(\"id\")?,"));
+        assert!(!module.contains("id: row.get(\"id\"),"));
+    }
+
+    #[test]
     fn json_visibility_projects_wire_types_without_changing_storage() {
         let mut entity = golden();
         let internal = entity

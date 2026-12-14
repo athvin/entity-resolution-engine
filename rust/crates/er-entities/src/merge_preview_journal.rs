@@ -54,6 +54,24 @@ impl MergePreviewJournal {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            merge_preview_id: row.try_get("merge_preview_id")?,
+            from_status: row.try_get("from_status")?,
+            to_status: row.try_get("to_status")?,
+            fingerprint: row.try_get("fingerprint")?,
+            actor: row.try_get("actor")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -138,20 +156,10 @@ ORDER BY id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreviewJournal {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                from_status: row.get("from_status"),
-                to_status: row.get("to_status"),
-                fingerprint: row.get("fingerprint"),
-                actor: row.get("actor"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreviewJournal::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

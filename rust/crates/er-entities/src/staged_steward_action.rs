@@ -125,6 +125,24 @@ impl StagedStewardAction {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            action: row.try_get("action")?,
+            state: row.try_get("state")?,
+            error: row.try_get("error")?,
+            created_by: row.try_get("created_by")?,
+            created_at: row.try_get("created_at")?,
+            applied_at: row.try_get("applied_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -230,21 +248,11 @@ ORDER BY created_at, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::StagedStewardAction {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                action: row.get("action"),
-                state: row.get("state"),
-                error: row.get("error"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                applied_at: row.get("applied_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::StagedStewardAction::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

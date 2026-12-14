@@ -188,6 +188,30 @@ impl MatchingModel {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            name: row.try_get("name")?,
+            version: row.try_get("version")?,
+            entity_type: row.try_get("entity_type")?,
+            model_json: row.try_get("model_json")?,
+            model_hash: row.try_get("model_hash")?,
+            model_version_label: row.try_get("model_version_label")?,
+            tf_snapshot_id: row.try_get("tf_snapshot_id")?,
+            state: row.try_get("state")?,
+            provenance: row.try_get("provenance")?,
+            created_by: row.try_get("created_by")?,
+            activated_at: row.try_get("activated_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -265,27 +289,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MatchingModel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                name: row.get("name"),
-                version: row.get("version"),
-                entity_type: row.get("entity_type"),
-                model_json: row.get("model_json"),
-                model_hash: row.get("model_hash"),
-                model_version_label: row.get("model_version_label"),
-                tf_snapshot_id: row.get("tf_snapshot_id"),
-                state: row.get("state"),
-                provenance: row.get("provenance"),
-                created_by: row.get("created_by"),
-                activated_at: row.get("activated_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MatchingModel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -330,27 +338,11 @@ LIMIT 1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MatchingModel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                name: row.get("name"),
-                version: row.get("version"),
-                entity_type: row.get("entity_type"),
-                model_json: row.get("model_json"),
-                model_hash: row.get("model_hash"),
-                model_version_label: row.get("model_version_label"),
-                tf_snapshot_id: row.get("tf_snapshot_id"),
-                state: row.get("state"),
-                provenance: row.get("provenance"),
-                created_by: row.get("created_by"),
-                activated_at: row.get("activated_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MatchingModel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// EVERY active model version for the tenant, one per name — the ensemble a run scores with (E5b). Sibling of `active`, which serves the single-model path with `LIMIT 1`; that one answers "the" active model and becomes ambiguous the moment two names are active, which is why an ensemble reads through here instead. `ORDER BY name` is for read determinism only — a cascade's step order comes from the ordered `models:` list in the published config, never from this ordering, so renaming a model cannot silently reorder a cascade. `matching_models_one_active_per_dataset_name` guarantees at most one row per name.
@@ -391,27 +383,11 @@ ORDER BY name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MatchingModel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                name: row.get("name"),
-                version: row.get("version"),
-                entity_type: row.get("entity_type"),
-                model_json: row.get("model_json"),
-                model_hash: row.get("model_hash"),
-                model_version_label: row.get("model_version_label"),
-                tf_snapshot_id: row.get("tf_snapshot_id"),
-                state: row.get("state"),
-                provenance: row.get("provenance"),
-                created_by: row.get("created_by"),
-                activated_at: row.get("activated_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MatchingModel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One model version by its natural key.
@@ -455,27 +431,11 @@ WHERE dataset_id = $1 AND name = $2 AND version = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MatchingModel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                name: row.get("name"),
-                version: row.get("version"),
-                entity_type: row.get("entity_type"),
-                model_json: row.get("model_json"),
-                model_hash: row.get("model_hash"),
-                model_version_label: row.get("model_version_label"),
-                tf_snapshot_id: row.get("tf_snapshot_id"),
-                state: row.get("state"),
-                provenance: row.get("provenance"),
-                created_by: row.get("created_by"),
-                activated_at: row.get("activated_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MatchingModel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every model version a tenant has, grouped by name with the newest version of each first.
@@ -516,27 +476,11 @@ ORDER BY name, version DESC
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MatchingModel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                name: row.get("name"),
-                version: row.get("version"),
-                entity_type: row.get("entity_type"),
-                model_json: row.get("model_json"),
-                model_hash: row.get("model_hash"),
-                model_version_label: row.get("model_version_label"),
-                tf_snapshot_id: row.get("tf_snapshot_id"),
-                state: row.get("state"),
-                provenance: row.get("provenance"),
-                created_by: row.get("created_by"),
-                activated_at: row.get("activated_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MatchingModel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

@@ -33,6 +33,19 @@ impl Fixup {
     pub fn columns() -> &'static [&'static str] {
         &["id", "name", "applied_by", "created_at", "updated_at"]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            applied_by: row.try_get("applied_by")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -93,15 +106,10 @@ WHERE name = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Fixup {
-                id: row.get("id"),
-                name: row.get("name"),
-                applied_by: row.get("applied_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Fixup::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

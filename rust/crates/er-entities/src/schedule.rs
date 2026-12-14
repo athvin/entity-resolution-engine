@@ -103,6 +103,25 @@ impl Schedule {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            kind: row.try_get("kind")?,
+            params: row.try_get("params")?,
+            cron: row.try_get("cron")?,
+            enabled: row.try_get("enabled")?,
+            source: row.try_get("source")?,
+            last_enqueued_at: row.try_get("last_enqueued_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -283,22 +302,11 @@ ORDER BY created_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every enabled schedule belonging to an active org, for the dispatcher's scheduler tick. Suspended orgs are excluded so a suspended tenant does not accumulate scheduled runs.
@@ -333,22 +341,11 @@ ORDER BY s.id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// An org's schedules, oldest first.
@@ -383,22 +380,11 @@ ORDER BY created_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
