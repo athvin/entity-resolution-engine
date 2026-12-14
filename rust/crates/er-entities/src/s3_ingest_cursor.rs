@@ -103,6 +103,25 @@ impl S3IngestCursor {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            source: row.try_get("source")?,
+            object_key: row.try_get("object_key")?,
+            etag: row.try_get("etag")?,
+            size_bytes: row.try_get("size_bytes")?,
+            delivery_id: row.try_get("delivery_id")?,
+            dataset_binding_id: row.try_get("dataset_binding_id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -164,22 +183,11 @@ RETURNING id, org_id, dataset_id, source, object_key, etag, size_bytes, delivery
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::S3IngestCursor {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                source: row.get("source"),
-                object_key: row.get("object_key"),
-                etag: row.get("etag"),
-                size_bytes: row.get("size_bytes"),
-                delivery_id: row.get("delivery_id"),
-                dataset_binding_id: row.get("dataset_binding_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::S3IngestCursor::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -217,21 +225,10 @@ ORDER BY source
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::S3IngestCursor {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                source: row.get("source"),
-                object_key: row.get("object_key"),
-                etag: row.get("etag"),
-                size_bytes: row.get("size_bytes"),
-                delivery_id: row.get("delivery_id"),
-                dataset_binding_id: row.get("dataset_binding_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::S3IngestCursor::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

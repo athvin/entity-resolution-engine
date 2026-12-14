@@ -63,6 +63,22 @@ impl SchemaMigration {
             "applied_by",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            catalog_hash: row.try_get("catalog_hash")?,
+            kind: row.try_get("kind")?,
+            relation: row.try_get("relation")?,
+            statement: row.try_get("statement")?,
+            applied_by: row.try_get("applied_by")?,
+        })
+    }
 }
 
 pub mod create {
@@ -133,19 +149,11 @@ ORDER BY created_at, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SchemaMigration {
-                id: row.get("id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                catalog_hash: row.get("catalog_hash"),
-                kind: row.get("kind"),
-                relation: row.get("relation"),
-                statement: row.get("statement"),
-                applied_by: row.get("applied_by"),
-            })
-            .collect())
+            .map(|row| super::SchemaMigration::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The newest ledger row — the schema version the control database is at, as the reconciler and the deploy report read it.
@@ -170,18 +178,10 @@ LIMIT 1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SchemaMigration {
-                id: row.get("id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                catalog_hash: row.get("catalog_hash"),
-                kind: row.get("kind"),
-                relation: row.get("relation"),
-                statement: row.get("statement"),
-                applied_by: row.get("applied_by"),
-            })
-            .collect())
+            .map(|row| super::SchemaMigration::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

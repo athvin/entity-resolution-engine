@@ -93,6 +93,27 @@ impl UpsertApply {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            upsert_preview_id: row.try_get("upsert_preview_id")?,
+            job_id: row.try_get("job_id")?,
+            fingerprint: row.try_get("fingerprint")?,
+            status: row.try_get("status")?,
+            call_state: row.try_get("call_state")?,
+            sf_record_id: row.try_get("sf_record_id")?,
+            preimage: row.try_get("preimage")?,
+            detail: row.try_get("detail")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -175,24 +196,11 @@ WHERE org_id = $1 AND dataset_id = $2 AND upsert_preview_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                upsert_preview_id: row.get("upsert_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                call_state: row.get("call_state"),
-                sf_record_id: row.get("sf_record_id"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Upserts a crash or a stop left APPLYING.
@@ -222,24 +230,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                upsert_preview_id: row.get("upsert_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                call_state: row.get("call_state"),
-                sf_record_id: row.get("sf_record_id"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -270,24 +265,11 @@ RETURNING id, org_id, dataset_id, upsert_preview_id, job_id, fingerprint, status
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                upsert_preview_id: row.get("upsert_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                call_state: row.get("call_state"),
-                sf_record_id: row.get("sf_record_id"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// APPLYING → a terminal state, exactly once.
@@ -321,23 +303,10 @@ RETURNING id, org_id, dataset_id, upsert_preview_id, job_id, fingerprint, status
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                upsert_preview_id: row.get("upsert_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                call_state: row.get("call_state"),
-                sf_record_id: row.get("sf_record_id"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

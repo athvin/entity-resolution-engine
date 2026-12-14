@@ -97,6 +97,24 @@ impl AuditLog {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            at: row.try_get("at")?,
+            actor: row.try_get("actor")?,
+            org: row.try_get("org")?,
+            dataset: row.try_get("dataset")?,
+            action: row.try_get("action")?,
+            trace_id: row.try_get("trace_id")?,
+            detail: row.try_get("detail")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -220,20 +238,10 @@ LIMIT $7
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AuditLog {
-                id: row.get("id"),
-                at: row.get("at"),
-                actor: row.get("actor"),
-                org: row.get("org"),
-                dataset: row.get("dataset"),
-                action: row.get("action"),
-                trace_id: row.get("trace_id"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AuditLog::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

@@ -104,6 +104,21 @@ impl ApiKey {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            role: row.try_get("role")?,
+            key_hash: row.try_get("key_hash")?,
+            created_at: row.try_get("created_at")?,
+            revoked_at: row.try_get("revoked_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -170,18 +185,11 @@ ORDER BY created_at DESC, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ApiKey {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                role: row.get("role"),
-                key_hash: row.get("key_hash"),
-                created_at: row.get("created_at"),
-                revoked_at: row.get("revoked_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ApiKey::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Resolve a live (non-revoked) key by id for authentication; the caller constant-time-compares the presented secret's hash.
@@ -212,18 +220,11 @@ WHERE id = $1 AND revoked_at IS NULL
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ApiKey {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                role: row.get("role"),
-                key_hash: row.get("key_hash"),
-                created_at: row.get("created_at"),
-                revoked_at: row.get("revoked_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ApiKey::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

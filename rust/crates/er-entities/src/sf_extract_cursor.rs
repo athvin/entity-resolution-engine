@@ -54,6 +54,24 @@ impl SfExtractCursor {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            source: row.try_get("source")?,
+            object: row.try_get("object")?,
+            watermark: row.try_get("watermark")?,
+            delivery_id: row.try_get("delivery_id")?,
+            rows_extracted: row.try_get("rows_extracted")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -111,21 +129,11 @@ RETURNING id, org_id, dataset_id, source, object, watermark, delivery_id, rows_e
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SfExtractCursor {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                source: row.get("source"),
-                object: row.get("object"),
-                watermark: row.get("watermark"),
-                delivery_id: row.get("delivery_id"),
-                rows_extracted: row.get("rows_extracted"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SfExtractCursor::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -164,20 +172,10 @@ WHERE dataset_id = $1 AND source = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SfExtractCursor {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                source: row.get("source"),
-                object: row.get("object"),
-                watermark: row.get("watermark"),
-                delivery_id: row.get("delivery_id"),
-                rows_extracted: row.get("rows_extracted"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SfExtractCursor::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

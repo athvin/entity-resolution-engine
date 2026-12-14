@@ -51,6 +51,23 @@ impl MergePreviewWatermark {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            run_snapshot_end: row.try_get("run_snapshot_end")?,
+            run_id: row.try_get("run_id")?,
+            lake_snapshot: row.try_get("lake_snapshot")?,
+            job_id: row.try_get("job_id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -102,20 +119,11 @@ RETURNING id, org_id, dataset_id, run_snapshot_end, run_id, lake_snapshot, job_i
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreviewWatermark {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                run_snapshot_end: row.get("run_snapshot_end"),
-                run_id: row.get("run_id"),
-                lake_snapshot: row.get("lake_snapshot"),
-                job_id: row.get("job_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreviewWatermark::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -144,20 +152,11 @@ WHERE org_id = $1 AND dataset_id = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreviewWatermark {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                run_snapshot_end: row.get("run_snapshot_end"),
-                run_id: row.get("run_id"),
-                lake_snapshot: row.get("lake_snapshot"),
-                job_id: row.get("job_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreviewWatermark::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -210,19 +209,10 @@ RETURNING id, org_id, dataset_id, run_snapshot_end, run_id, lake_snapshot, job_i
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreviewWatermark {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                run_snapshot_end: row.get("run_snapshot_end"),
-                run_id: row.get("run_id"),
-                lake_snapshot: row.get("lake_snapshot"),
-                job_id: row.get("job_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreviewWatermark::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

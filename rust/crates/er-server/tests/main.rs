@@ -150,6 +150,7 @@ mod pg_record_overlays;
 mod pg_record_verify;
 mod pg_remote_attempt_fence;
 mod pg_result_delivery;
+mod pg_row_decoding;
 mod pg_run_all_dag;
 mod pg_run_all_pipeline;
 mod pg_s3_ingest;

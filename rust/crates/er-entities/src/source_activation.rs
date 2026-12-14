@@ -75,6 +75,31 @@ impl SourceActivation {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            source: row.try_get("source")?,
+            base_version: row.try_get("base_version")?,
+            config_version_id: row.try_get("config_version_id")?,
+            request_key_hash: row.try_get("request_key_hash")?,
+            request_hash: row.try_get("request_hash")?,
+            delivery_id: row.try_get("delivery_id")?,
+            train_job_id: row.try_get("train_job_id")?,
+            rebuild_job_id: row.try_get("rebuild_job_id")?,
+            sample_job_id: row.try_get("sample_job_id")?,
+            created_by: row.try_get("created_by")?,
+            projection_retry_at: row.try_get("projection_retry_at")?,
+            projected_at: row.try_get("projected_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -243,28 +268,11 @@ WHERE org_id = $1 AND dataset_id = $2 AND created_by = $3 AND request_key_hash =
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SourceActivation {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                source: row.get("source"),
-                base_version: row.get("base_version"),
-                config_version_id: row.get("config_version_id"),
-                request_key_hash: row.get("request_key_hash"),
-                request_hash: row.get("request_hash"),
-                delivery_id: row.get("delivery_id"),
-                train_job_id: row.get("train_job_id"),
-                rebuild_job_id: row.get("rebuild_job_id"),
-                sample_job_id: row.get("sample_job_id"),
-                created_by: row.get("created_by"),
-                projection_retry_at: row.get("projection_retry_at"),
-                projected_at: row.get("projected_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SourceActivation::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Resolve the exact accepted configuration for an activation job inside its dataset.

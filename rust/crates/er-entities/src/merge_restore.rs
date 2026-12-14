@@ -72,6 +72,25 @@ impl MergeRestore {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            merge_apply_id: row.try_get("merge_apply_id")?,
+            merge_preview_id: row.try_get("merge_preview_id")?,
+            requested_by: row.try_get("requested_by")?,
+            status: row.try_get("status")?,
+            conflicts: row.try_get("conflicts")?,
+            detail: row.try_get("detail")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -149,22 +168,11 @@ WHERE org_id = $1 AND dataset_id = $2 AND merge_apply_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeRestore {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_apply_id: row.get("merge_apply_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                requested_by: row.get("requested_by"),
-                status: row.get("status"),
-                conflicts: row.get("conflicts"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeRestore::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Undos not yet settled, oldest first.
@@ -194,22 +202,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeRestore {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_apply_id: row.get("merge_apply_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                requested_by: row.get("requested_by"),
-                status: row.get("status"),
-                conflicts: row.get("conflicts"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeRestore::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -245,21 +242,10 @@ RETURNING id, org_id, dataset_id, merge_apply_id, merge_preview_id, requested_by
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeRestore {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_apply_id: row.get("merge_apply_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                requested_by: row.get("requested_by"),
-                status: row.get("status"),
-                conflicts: row.get("conflicts"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeRestore::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

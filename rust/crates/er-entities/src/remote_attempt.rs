@@ -85,6 +85,29 @@ impl RemoteAttempt {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            job_id: row.try_get("job_id")?,
+            task_instance_id: row.try_get("task_instance_id")?,
+            launch: row.try_get("launch")?,
+            binding_generation: row.try_get("binding_generation")?,
+            namespace: row.try_get("namespace")?,
+            session_id: row.try_get("session_id")?,
+            request_id: row.try_get("request_id")?,
+            commit_request_id: row.try_get("commit_request_id")?,
+            phase: row.try_get("phase")?,
+            released_at: row.try_get("released_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -175,26 +198,11 @@ WHERE id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::RemoteAttempt {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_instance_id: row.get("task_instance_id"),
-                launch: row.get("launch"),
-                binding_generation: row.get("binding_generation"),
-                namespace: row.get("namespace"),
-                session_id: row.get("session_id"),
-                request_id: row.get("request_id"),
-                commit_request_id: row.get("commit_request_id"),
-                phase: row.get("phase"),
-                released_at: row.get("released_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::RemoteAttempt::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The unresolved attempt holding the dataset of the given task, if any: the identifier a refused acquire names in its customer-safe detail.
@@ -234,26 +242,11 @@ WHERE t.id = $1 AND a.released_at IS NULL
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::RemoteAttempt {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_instance_id: row.get("task_instance_id"),
-                launch: row.get("launch"),
-                binding_generation: row.get("binding_generation"),
-                namespace: row.get("namespace"),
-                session_id: row.get("session_id"),
-                request_id: row.get("request_id"),
-                commit_request_id: row.get("commit_request_id"),
-                phase: row.get("phase"),
-                released_at: row.get("released_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::RemoteAttempt::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Unresolved attempts whose owning launch can no longer submit SQL (the task is terminal, archived or relaunched): the reconciliation working set, oldest evidence first, bounded.
@@ -295,26 +288,11 @@ LIMIT 100
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::RemoteAttempt {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_instance_id: row.get("task_instance_id"),
-                launch: row.get("launch"),
-                binding_generation: row.get("binding_generation"),
-                namespace: row.get("namespace"),
-                session_id: row.get("session_id"),
-                request_id: row.get("request_id"),
-                commit_request_id: row.get("commit_request_id"),
-                phase: row.get("phase"),
-                released_at: row.get("released_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::RemoteAttempt::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

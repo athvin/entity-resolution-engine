@@ -177,6 +177,28 @@ impl Org {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            config_path: row.try_get("config_path")?,
+            env: row.try_get("env")?,
+            drop_root: row.try_get("drop_root")?,
+            s3_ingest_bucket: row.try_get("s3_ingest_bucket")?,
+            s3_ingest_prefix: row.try_get("s3_ingest_prefix")?,
+            active_config_version: row.try_get("active_config_version")?,
+            state: row.try_get("state")?,
+            max_concurrent_jobs: row.try_get("max_concurrent_jobs")?,
+            record_allowance: row.try_get("record_allowance")?,
+            plan: row.try_get("plan")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -329,25 +351,11 @@ WHERE id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Org {
-                id: row.get("id"),
-                name: row.get("name"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                max_concurrent_jobs: row.get("max_concurrent_jobs"),
-                record_allowance: row.get("record_allowance"),
-                plan: row.get("plan"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Org::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One org by name: the detail view, the exists precheck and the publish context.
@@ -385,25 +393,11 @@ WHERE name = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Org {
-                id: row.get("id"),
-                name: row.get("name"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                max_concurrent_jobs: row.get("max_concurrent_jobs"),
-                record_allowance: row.get("record_allowance"),
-                plan: row.get("plan"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Org::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every org, name-ordered (the operator org listing).
@@ -440,25 +434,11 @@ ORDER BY name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Org {
-                id: row.get("id"),
-                name: row.get("name"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                max_concurrent_jobs: row.get("max_concurrent_jobs"),
-                record_allowance: row.get("record_allowance"),
-                plan: row.get("plan"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Org::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Resolve and lock the workspace before updating an org-scoped dictionary and its rebuild job.
@@ -497,25 +477,11 @@ FOR UPDATE
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Org {
-                id: row.get("id"),
-                name: row.get("name"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                max_concurrent_jobs: row.get("max_concurrent_jobs"),
-                record_allowance: row.get("record_allowance"),
-                plan: row.get("plan"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Org::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The tenants the auto-ingest poller should sweep: active, with a bucket configured. Filtered in SQL rather than by listing every org and checking in Rust, because this runs on every dispatcher tick and a deployment's org table is the one table that grows with the business — the poll must cost nothing on a deployment where nobody has turned auto-ingest on, which is all of them until someone does.
@@ -554,25 +520,11 @@ ORDER BY name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Org {
-                id: row.get("id"),
-                name: row.get("name"),
-                config_path: row.get("config_path"),
-                env: row.get("env"),
-                drop_root: row.get("drop_root"),
-                s3_ingest_bucket: row.get("s3_ingest_bucket"),
-                s3_ingest_prefix: row.get("s3_ingest_prefix"),
-                active_config_version: row.get("active_config_version"),
-                state: row.get("state"),
-                max_concurrent_jobs: row.get("max_concurrent_jobs"),
-                record_allowance: row.get("record_allowance"),
-                plan: row.get("plan"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Org::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

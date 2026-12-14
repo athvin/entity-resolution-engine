@@ -170,6 +170,27 @@ impl PairLabel {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            rec_a_key: row.try_get("rec_a_key")?,
+            rec_b_key: row.try_get("rec_b_key")?,
+            verdict: row.try_get("verdict")?,
+            origin: row.try_get("origin")?,
+            labeled_by: row.try_get("labeled_by")?,
+            model_version: row.try_get("model_version")?,
+            score_at_label: row.try_get("score_at_label")?,
+            note: row.try_get("note")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -237,24 +258,11 @@ RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::PairLabel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                verdict: row.get("verdict"),
-                origin: row.get("origin"),
-                labeled_by: row.get("labeled_by"),
-                model_version: row.get("model_version"),
-                score_at_label: row.get("score_at_label"),
-                note: row.get("note"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::PairLabel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Record a model's verdict on one pair only when the pair has no label yet (#1613). A decision a model made under a dataset's review policy implies an `llm` label, which training excludes; were it allowed to correct an existing row as `record` does, it would overwrite a person's verdict and drop it from the training set. Zero rows means a label was already there and stays.
@@ -313,24 +321,11 @@ RETURNING id, org_id, dataset_id, rec_a_key, rec_b_key, verdict, origin, labeled
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::PairLabel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                verdict: row.get("verdict"),
-                origin: row.get("origin"),
-                labeled_by: row.get("labeled_by"),
-                model_version: row.get("model_version"),
-                score_at_label: row.get("score_at_label"),
-                note: row.get("note"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::PairLabel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -360,24 +355,11 @@ ORDER BY rec_a_key, rec_b_key
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::PairLabel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                verdict: row.get("verdict"),
-                origin: row.get("origin"),
-                labeled_by: row.get("labeled_by"),
-                model_version: row.get("model_version"),
-                score_at_label: row.get("score_at_label"),
-                note: row.get("note"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::PairLabel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The tenant's labels, newest first, optionally narrowed to one verdict or one origin. The explicit ::varchar casts are needed because Postgres cannot infer a parameter's type from `$x IS NULL` alone and resolves left to right.
@@ -414,23 +396,10 @@ LIMIT $4
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::PairLabel {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                verdict: row.get("verdict"),
-                origin: row.get("origin"),
-                labeled_by: row.get("labeled_by"),
-                model_version: row.get("model_version"),
-                score_at_label: row.get("score_at_label"),
-                note: row.get("note"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::PairLabel::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

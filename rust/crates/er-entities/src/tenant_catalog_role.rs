@@ -42,6 +42,20 @@ impl TenantCatalogRole {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            role_name: row.try_get("role_name")?,
+            password: row.try_get("password")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -129,16 +143,10 @@ WHERE org_id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TenantCatalogRole {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                role_name: row.get("role_name"),
-                password: row.get("password"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TenantCatalogRole::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

@@ -143,6 +143,38 @@ impl MergePreview {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            object: row.try_get("object")?,
+            entity_id: row.try_get("entity_id")?,
+            fingerprint: row.try_get("fingerprint")?,
+            format_version: row.try_get("format_version")?,
+            lake_snapshot: row.try_get("lake_snapshot")?,
+            origin_run_id: row.try_get("origin_run_id")?,
+            writeback_policy_id: row.try_get("writeback_policy_id")?,
+            master_record_key: row.try_get("master_record_key")?,
+            member_count: row.try_get("member_count")?,
+            score: row.try_get("score")?,
+            proposal: row.try_get("proposal")?,
+            field_changes: row.try_get("field_changes")?,
+            related_counts: row.try_get("related_counts")?,
+            related_counts_state: row.try_get("related_counts_state")?,
+            status: row.try_get("status")?,
+            decided_by: row.try_get("decided_by")?,
+            decided_at: row.try_get("decided_at")?,
+            decision_reason: row.try_get("decision_reason")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -218,35 +250,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, f
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -276,35 +284,11 @@ WHERE id = $1 AND org_id = $2 AND dataset_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A keyset page of a dataset's previews, optionally one status; `after` is the last id of the previous page ('' for the first).
@@ -340,35 +324,11 @@ LIMIT $5
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Approved previews no apply has begun, oldest first.
@@ -399,35 +359,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -478,35 +414,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, f
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Supersede every PLANNED preview of a group whose content has moved on (a different fingerprint). Decided previews are history and never change.
@@ -552,34 +464,10 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, f
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergePreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                fingerprint: row.get("fingerprint"),
-                format_version: row.get("format_version"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                writeback_policy_id: row.get("writeback_policy_id"),
-                master_record_key: row.get("master_record_key"),
-                member_count: row.get("member_count"),
-                score: row.get("score"),
-                proposal: row.get("proposal"),
-                field_changes: row.get("field_changes"),
-                related_counts: row.get("related_counts"),
-                related_counts_state: row.get("related_counts_state"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergePreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

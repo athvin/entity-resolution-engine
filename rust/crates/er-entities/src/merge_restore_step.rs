@@ -90,6 +90,26 @@ impl MergeRestoreStep {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            merge_restore_id: row.try_get("merge_restore_id")?,
+            seq: row.try_get("seq")?,
+            kind: row.try_get("kind")?,
+            target_id: row.try_get("target_id")?,
+            status: row.try_get("status")?,
+            outcome: row.try_get("outcome")?,
+            new_id: row.try_get("new_id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -165,23 +185,11 @@ ORDER BY seq
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeRestoreStep {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_restore_id: row.get("merge_restore_id"),
-                seq: row.get("seq"),
-                kind: row.get("kind"),
-                target_id: row.get("target_id"),
-                status: row.get("status"),
-                outcome: row.get("outcome"),
-                new_id: row.get("new_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeRestoreStep::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -228,22 +236,10 @@ RETURNING id, org_id, dataset_id, merge_restore_id, seq, kind, target_id, status
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeRestoreStep {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_restore_id: row.get("merge_restore_id"),
-                seq: row.get("seq"),
-                kind: row.get("kind"),
-                target_id: row.get("target_id"),
-                status: row.get("status"),
-                outcome: row.get("outcome"),
-                new_id: row.get("new_id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeRestoreStep::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

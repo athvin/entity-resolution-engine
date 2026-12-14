@@ -75,6 +75,26 @@ impl UpsertPolicy {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            object: row.try_get("object")?,
+            external_id_field: row.try_get("external_id_field")?,
+            field_mapping: row.try_get("field_mapping")?,
+            writeback_allowlist: row.try_get("writeback_allowlist")?,
+            sources: row.try_get("sources")?,
+            created_by: row.try_get("created_by")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -131,23 +151,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, external_id_
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPolicy {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                external_id_field: row.get("external_id_field"),
-                field_mapping: row.get("field_mapping"),
-                writeback_allowlist: row.get("writeback_allowlist"),
-                sources: row.get("sources"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPolicy::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -178,22 +186,10 @@ ORDER BY salesforce_connection_id, object, id DESC
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPolicy {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                external_id_field: row.get("external_id_field"),
-                field_mapping: row.get("field_mapping"),
-                writeback_allowlist: row.get("writeback_allowlist"),
-                sources: row.get("sources"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPolicy::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
