@@ -41,9 +41,58 @@ async fn two_versions_expand_cutover_contract_and_rollback() {
         .batch_execute("ALTER TABLE public.orgs ADD COLUMN zz_new_release text")
         .await
         .unwrap();
-    let old_plan = pg::complete_migration_plan(&client).await.unwrap();
+    let old_catalog = er_entities::catalog::catalog();
+    let mut new_entities: Vec<er_entity_spec::Entity> = old_catalog
+        .for_store(er_entity_spec::Store::Postgres)
+        .into_iter()
+        .cloned()
+        .collect();
+    let org = new_entities
+        .iter_mut()
+        .find(|entity| entity.relation == "orgs")
+        .unwrap();
+    let mut new_column = org
+        .columns
+        .iter()
+        .find(|column| column.name == "drop_root")
+        .unwrap()
+        .clone();
+    new_column.name = "zz_new_release".into();
+    new_column.description = "A nullable column introduced by the synthetic new release".into();
+    let created_at = org
+        .columns
+        .iter()
+        .position(|column| column.name == "created_at")
+        .unwrap();
+    org.columns.insert(created_at, new_column);
+    let new_catalog = er_entity_spec::Catalog::from_entities(new_entities).unwrap();
+    let old_read = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../entities/org/read/list.sql"
+    ));
+    let new_read = old_read.replace("  created_at,", "  zz_new_release,\n  created_at,");
+    assert_ne!(old_read, new_read, "the new statement reads the new column");
+    client.query(old_read, &[]).await.unwrap();
+    client.query(&new_read, &[]).await.unwrap();
+
+    let relations = er_entity_diff::postgres_relations(&old_catalog);
+    let live = er_entity_diff::read_postgres_schema(&client, &relations)
+        .await
+        .unwrap();
+    let old_plan = er_entity_diff::plan_postgres_migration(&old_catalog, &live);
     assert_eq!(old_plan.ahead.len(), 1);
-    assert_ne!(verdict(&old_plan), Verdict::Breaking);
+    assert_eq!(verdict(&old_plan), Verdict::Current);
+    let new_plan = er_entity_diff::plan_postgres_migration(&new_catalog, &live);
+    assert!(
+        new_plan
+            .ahead
+            .iter()
+            .all(|item| item.message.contains("column order differs")),
+        "the physical append may be positionally ahead, never breaking: {new_plan:#?}"
+    );
+    assert_eq!(verdict(&new_plan), Verdict::Current);
+    let production_plan = pg::complete_migration_plan(&client).await.unwrap();
+    assert_ne!(verdict(&production_plan), Verdict::Breaking);
     assert_eq!(old_server(&dsn).await, StatusCode::OK);
     assert_eq!(old_server(&dsn).await, StatusCode::OK);
 
