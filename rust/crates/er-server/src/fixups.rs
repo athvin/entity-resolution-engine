@@ -338,18 +338,23 @@ async fn apply_fixups_matching(
         // the removal has already happened, so refusing here could not undo it
         // — it would only take the store down permanently, on exactly the
         // stores that already migrated successfully.
-        if let Kind::Contract { after } = kind
-            && !contract_allowed(after, &history, &current)
-        {
-            // A refusal, not a skip. Skipping would leave the store in the
-            // shape the fixup exists to leave behind, silently, and the next
-            // boot would skip again — so the removal would never happen and
-            // nothing would say so.
-            tx.rollback().await?;
-            return Err(SchemaError::ContractNotReady {
-                fixup: (*name).to_string(),
-                after: (*after).to_string(),
-            });
+        if let Kind::Contract { after } = kind {
+            // 0004 already dropped these constraints on older stores. Do not
+            // demand a historical expand hash when 0015 has no target left;
+            // when any target remains, the normal history guard still applies.
+            let work_remains = *name != "0015_dataset_id_org_unique_contract"
+                || superseded_org_uniques_remain(&tx).await?;
+            if work_remains && !contract_allowed(after, &history, &current) {
+                // A refusal, not a skip. Skipping would leave the store in the
+                // shape the fixup exists to leave behind, silently, and the next
+                // boot would skip again — so the removal would never happen and
+                // nothing would say so.
+                tx.rollback().await?;
+                return Err(SchemaError::ContractNotReady {
+                    fixup: (*name).to_string(),
+                    after: (*after).to_string(),
+                });
+            }
         }
         run_fixup(&tx, name).await?;
         er_entities::fixup::create::record(&tx, &er_ids::new_v7(), name, &applied_by()).await?;
@@ -877,17 +882,17 @@ const SUPERSEDED_ORG_UNIQUES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Drop the unique constraint on `relation` whose columns are exactly
+/// Find the unique constraint on `relation` whose columns are exactly
 /// `columns`, whatever Postgres called it.
 ///
 /// Column-set precise, unlike `0003`'s sweep of every unique on one table:
 /// here the NEW natural key is also a unique constraint on the same
 /// relation, and dropping it would undo the re-key in the same breath.
-async fn drop_unique_on(
+async fn unique_constraint_names_on(
     tx: &tokio_postgres::Transaction<'_>,
     relation: &str,
     columns: &[&str],
-) -> Result<(), SchemaError> {
+) -> Result<Vec<String>, SchemaError> {
     let rows = tx
         .query(
             "SELECT con.conname,
@@ -904,15 +909,40 @@ async fn drop_unique_on(
         .await?;
     let mut want: Vec<&str> = columns.to_vec();
     want.sort_unstable();
-    for row in rows {
-        let name: String = row.get(0);
-        let cols: Vec<String> = row.get(1);
-        if cols == want {
-            tx.batch_execute(&format!(
-                "ALTER TABLE public.{relation} DROP CONSTRAINT IF EXISTS \"{name}\""
-            ))
-            .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let cols: Vec<String> = row.get(1);
+            cols == want
+        })
+        .map(|row| row.get(0))
+        .collect())
+}
+
+async fn superseded_org_uniques_remain(
+    tx: &tokio_postgres::Transaction<'_>,
+) -> Result<bool, SchemaError> {
+    for (relation, columns) in SUPERSEDED_ORG_UNIQUES {
+        if !unique_constraint_names_on(tx, relation, columns)
+            .await?
+            .is_empty()
+        {
+            return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+async fn drop_unique_on(
+    tx: &tokio_postgres::Transaction<'_>,
+    relation: &str,
+    columns: &[&str],
+) -> Result<(), SchemaError> {
+    for name in unique_constraint_names_on(tx, relation, columns).await? {
+        tx.batch_execute(&format!(
+            "ALTER TABLE public.{relation} DROP CONSTRAINT IF EXISTS \"{name}\""
+        ))
+        .await?;
     }
     Ok(())
 }

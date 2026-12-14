@@ -92,7 +92,34 @@ async fn old_workers_refuse_before_contract_and_current_workers_converge() {
         )
         .await
         .unwrap();
-    pg::migrate_contract(&mut client, NEW).await.unwrap();
+    client
+        .batch_execute(
+            "ALTER TABLE public.config_versions ADD CONSTRAINT config_versions_org_version_legacy \
+             UNIQUE (org_id, version); \
+             INSERT INTO public.schema_migrations \
+                (id, catalog_hash, kind, relation, statement, applied_by) \
+             VALUES ('history-0013-expand', \
+                     'e25bfd292b19ea03d2c44d74853fc2861bd7aa4b50b9c29ca9688c07603046c0', \
+                     'applied', 'pair_labels', 'SELECT 1', 'schema contract test')",
+        )
+        .await
+        .unwrap();
+    let missing_history = pg::migrate_contract(&mut client, NEW).await.unwrap_err();
+    assert!(matches!(
+        missing_history,
+        pg::SchemaError::ContractNotReady { fixup, .. }
+            if fixup == "0015_dataset_id_org_unique_contract"
+    ));
+    client
+        .batch_execute(
+            "ALTER TABLE public.config_versions \
+             DROP CONSTRAINT config_versions_org_version_legacy",
+        )
+        .await
+        .unwrap();
+    pg::migrate_contract(&mut client, NEW)
+        .await
+        .expect("an already-absent org unique needs no historical expand hash");
     let legacy_after_contract: bool = client
         .query_one(
             "SELECT to_regclass('public.jobs_one_active_per_org') IS NOT NULL",
