@@ -45,8 +45,10 @@ for role, entries in selected.items():
             print(f"::error::{role} pod {name} is not ready", file=sys.stderr)
             sys.exit(1)
         spec = next((item for item in pod.get("spec", {}).get("containers", []) if item.get("name") == container_name), {})
-        if expected not in spec.get("image", "") or expected not in status.get("imageID", ""):
-            print(f"::error::{role} pod {name} is not running {expected}", file=sys.stderr)
+        declared = spec.get("image", "")
+        runtime = status.get("imageID", "")
+        if expected not in declared or expected not in runtime:
+            print(f"::error::{role} pod {name} declares {declared}, runs {runtime}; expected {expected}", file=sys.stderr)
             sys.exit(1)
         print(f"verified {role} pod {name} at {expected}")
 PY

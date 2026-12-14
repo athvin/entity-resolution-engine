@@ -88,6 +88,7 @@ fi
 helm upgrade --install er-platform infra/k8s/charts/er-platform \
 	"${args[@]}" --atomic --wait --timeout "${MIGRATION_HELM_TIMEOUT_MINUTES:?set the migration Helm timeout}m"
 kubectl -n "$CI_NAMESPACE" rollout status "deploy/web-api-$TARGET" --timeout=5m
+EXPECTED_IMAGE="$NEW_API" bash scripts/ci/deploy-candidate-image.sh
 
 asset_image="$(kubectl -n "$CI_NAMESPACE" get "deploy/web-api-$TARGET" \
 	-o 'jsonpath={.spec.template.spec.initContainers[?(@.name=="workspace-assets")].image}')"
