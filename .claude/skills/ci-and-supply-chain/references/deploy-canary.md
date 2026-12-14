@@ -1,11 +1,12 @@
 # Production blue/green canary
 
 The production deploy starts `scripts/ci/deploy-probe.sh launch` and waits for
-setup before the inactive-colour phase. The probe opens a fresh connection for
-every request through the live web and API Services. It checks pages and their
-static assets, health, PostgreSQL and lake reads, small resolution runs, and one
-slow export. The public edge probes use `https://dupezero.com/api/healthz` and
-`https://api.dupezero.com/v1/orgs/deploy-probe/usage`.
+setup before the inactive-colour phase. Setup uses the internal API to seed the
+canary and create its export, then revokes its admin key. The probe holds only a
+viewer key and opens fresh connections through `https://dupezero.com` and
+`https://api.dupezero.com`, checking pages, static assets, health, PostgreSQL and
+lake reads, and one slow export. Production does not submit resolution runs;
+the development probe does that with its admin key.
 
 `deploy-cutover.py` records `flip` when the selector moves. `deploy-probe.sh
 stop` waits for the retired colour's pods to disappear, settles, drains the
@@ -28,6 +29,9 @@ counts, failure groups, runs and export outcome. For a manual run:
 
 ```sh
 export CI_NAMESPACE=app CLUSTER=er-prod AWS_REGION=us-east-2 DEPLOY_ENV=prod
+export CANARY_MODE=auto PROBE_KEY_ROLE=viewer RUNS=off CHECK_CUSTOMER_API=1
+export WEB_URL=https://dupezero.com API_URL=https://api.dupezero.com
+export CUSTOMER_API_URL=https://api.dupezero.com
 bash scripts/ci/deploy-probe.sh start
 # Export the id printed by start before stopping in another shell.
 export PROBE_ID=<probe-id>

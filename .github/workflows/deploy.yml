@@ -424,6 +424,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-prod
+      issues: read # the canary verdict excuses only open known-gap tickets
     env:
       CI_NAMESPACE: app
       CLUSTER: er-prod
@@ -432,6 +433,14 @@ jobs:
       WEB_REPLICAS: "2"
       PUBLIC_HEALTH_URL: https://dupezero.com/api/healthz
       PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
+      DEPLOY_PROBE_SOFT: "1"
+      CANARY_MODE: "auto"
+      PROBE_KEY_ROLE: "viewer"
+      RUNS: "off"
+      CHECK_CUSTOMER_API: "1"
+      WEB_URL: "https://dupezero.com"
+      API_URL: "https://api.dupezero.com"
+      CUSTOMER_API_URL: "https://api.dupezero.com"
       # See deploy-dev's env block: the commit being deployed, never the
       # default-branch tip.
       DEPLOY_SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
@@ -482,6 +491,12 @@ jobs:
         run: python3 -m pip install --quiet 'pyyaml==6.0.2'
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Start the deploy probe
+        id: probe
+        run: bash scripts/ci/deploy-probe.sh launch
       - name: Discover the prod file system, access point, secrets and target group
         # DISCOVER, never create — envs/prod owns all four objects; the
         # rationale and the failure modes are in the script.
@@ -512,6 +527,11 @@ jobs:
         id: colour
         run: bash scripts/ci/deploy-read-colour.sh
 
+      - name: Wait for the deploy probe
+        env:
+          SETUP_TIMEOUT: "3600"
+        run: bash scripts/ci/deploy-probe.sh wait
+
       - name: Deploy the inactive colour
         env:
           LIVE: ${{ steps.colour.outputs.live }}
@@ -530,7 +550,9 @@ jobs:
           BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
-        run: bash scripts/ci/deploy-inactive-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark deploy-inactive
+          bash scripts/ci/deploy-inactive-colour.sh
 
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
@@ -546,7 +568,9 @@ jobs:
           LIVE: ${{ steps.colour.outputs.live }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
-        run: bash scripts/ci/deploy-smoke-preview.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark smoke
+          bash scripts/ci/deploy-smoke-preview.sh
 
       - name: Cut over
         if: steps.colour.outputs.first != 'true'
@@ -565,7 +589,9 @@ jobs:
           BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
-        run: bash scripts/ci/deploy-cutover.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark cutover
+          bash scripts/ci/deploy-cutover.sh
 
       - name: Run tenant migrations with the active dispatcher
         # Also covers first install. On upgrades this is after the selector and
@@ -573,10 +599,13 @@ jobs:
         run: bash scripts/ci/deploy-tenant-sweep.sh
 
       - name: Retire the old colour
+        id: retire
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
-        run: bash scripts/ci/deploy-retire-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark retire
+          bash scripts/ci/deploy-retire-colour.sh
 
       - name: Schema contract gate self-test
         run: bash scripts/ci/deploy-schema-contract-test.sh
@@ -594,3 +623,11 @@ jobs:
           API_CONTRACT_BUCKET: er-prod-api-contract-797781631727
           CANDIDATE: frontend/src/lib/api/openapi.public.json
         run: bash scripts/ci/api-launch-gate.sh publish
+
+      - name: Deploy probe verdict
+        if: always() && steps.probe.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETIRED_COLOUR: ${{ steps.retire.outcome == 'success' && steps.colour.outputs.live || '' }}
+          STOP_TIMEOUT: "900"
+        run: bash scripts/ci/deploy-probe.sh stop

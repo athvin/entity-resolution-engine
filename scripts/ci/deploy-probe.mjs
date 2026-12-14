@@ -20,13 +20,15 @@
  *   setup  — the init container, the only place the operator token exists.
  *            Ensures the canary org (`deploy-canary`) and its two datasets, seeds
  *            them through the tenant-public API (the pg_launch_proof.rs
- *            recipe), creates a fresh export, mints a short-lived admin key
- *            and writes it to $WORK_DIR/probe.json.
+ *            recipe), creates a fresh export, and writes the configured admin
+ *            or viewer probe key to $WORK_DIR/probe.json. A viewer key never
+ *            shares setup's admin seed credential.
  *   run    — the probe container, holding only that canary key. Loops until
- *            $WORK_DIR/stop exists, then drains, revokes the key and prints
- *            one `PROBE_VERDICT {json}` line (also written to verdict.json).
+ *            $WORK_DIR/stop exists, then drains and prints one
+ *            `PROBE_VERDICT {json}` line (also written to verdict.json).
+ *            Admin keys revoke themselves; the runner revokes viewer keys.
  *
- * WHAT `run` CHECKS (every request a fresh connection through svc/er-web):
+ * WHAT `run` CHECKS (every request a fresh connection through WEB_URL/API_URL):
  *   doc        a page (`/login`, `/`) — and its build id
  *   asset      every `/_next/static` asset that page references
  *   held       the FIRST round's assets, re-fetched all window long: a browser
@@ -341,11 +343,16 @@ export function judge(verdict, openTickets = []) {
       reason += excusedBy.length ? ` that no open known-gap ticket covers (more excused by ${excusedBy.join(", ")})` : " that no open known-gap ticket covers";
     }
   }
+  if (verdict.keyRevoked === false) {
+    outcome = "fail";
+    reason = "the probe key was not revoked";
+  }
   return { ...verdict, outcome, reason, failureGroups: groups, streams, runs, knownGaps: [...known.values()] };
 }
 
 /** The exit code for a verdict, shared with deploy-probe.sh's reading of it. */
 export function exitCodeFor(verdict) {
+  if (verdict.keyRevoked === false) return 1;
   return { pass: 0, "known-gaps": 0, fail: 1, inconclusive: 3 }[verdict.outcome] ?? 2;
 }
 
@@ -577,6 +584,8 @@ async function setup() {
   const FIX = env("FIXTURE_DIR", "/probe");
   const WORK = env("WORK_DIR", "/work");
   const BULK_ROWS = Number(env("BULK_ROWS", "100000"));
+  const ROLE = env("PROBE_KEY_ROLE", "admin");
+  if (!["admin", "viewer"].includes(ROLE)) throw new Error(`PROBE_KEY_ROLE must be admin or viewer, not ${ROLE}`);
   if (!OP) throw new Error("OPERATOR_TOKEN is not set");
   const deadline = Date.now() + Number(env("SETUP_SECONDS", "3000")) * 1000;
   const log = (m) => console.log(`[setup ${now()}] ${m}`);
@@ -665,15 +674,30 @@ async function setup() {
   const keyId = String(minted.json.id);
   log(`minted probe key ${keyId}`);
 
-  // From here a failure must take the key with it: the probe container that
-  // would revoke it never starts when setup exits non-zero, and seed-4 left an
-  // admin key live in the canary org exactly that way.
+  // From here a failure must take every minted key with it: the probe container
+  // never starts when setup exits non-zero. Production gets a viewer key after
+  // seeding, and its admin seed key is revoked before the probe starts.
+  let probeKey = KEY;
+  let probeKeyId = keyId;
   try {
     const { exportId, exportRows } = await seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadline, log });
-    writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: KEY, keyId, exportId, exportRows }));
+    if (ROLE === "viewer") {
+      const mintedProbe = await call(API, "POST", `/v1/orgs/${ORG}/api-keys`, OP, { role: ROLE });
+      if (mintedProbe.status >= 300 || !mintedProbe.json?.key) throw new Error(`mint viewer key: ${String(mintedProbe.status)} ${mintedProbe.text}`);
+      probeKey = mintedProbe.json.key;
+      probeKeyId = String(mintedProbe.json.id);
+      const revoked = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${keyId}`, OP);
+      if (revoked.status >= 300) throw new Error(`revoke admin seed key: ${String(revoked.status)} ${revoked.text}`);
+      log(`admin seed key revoked; minted viewer probe key ${probeKeyId}`);
+    }
+    writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: probeKey, keyId: probeKeyId, keyRole: ROLE, exportId, exportRows }));
   } catch (e) {
     const r = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${keyId}`, OP);
-    log(`setup failed; revoking probe key ${keyId}: ${String(r.status)}`);
+    log(`setup failed; revoking seed key ${keyId}: ${String(r.status)}`);
+    if (probeKeyId !== keyId) {
+      const revoked = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${probeKeyId}`, OP);
+      log(`setup failed; revoking viewer key ${probeKeyId}: ${String(revoked.status)}`);
+    }
     throw e;
   }
   log("ready");
@@ -779,6 +803,7 @@ async function seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadl
 
 async function run() {
   const WEB = env("WEB_URL", "http://er-web:3000");
+  const API = env("API_URL", "http://er-api:8000");
   const WORK = env("WORK_DIR", "/work");
   const STOP = join(WORK, "stop");
   const MAX_MS = Number(env("MAX_SECONDS", "5400")) * 1000;
@@ -787,7 +812,7 @@ async function run() {
   const STREAM_MS = Number(env("STREAM_SECONDS", "1200")) * 1000;
   const DRAIN_IDLE_MS = Number(env("DRAIN_IDLE_SECONDS", "30")) * 1000;
   const RUNS = env("RUNS", "on") === "on";
-  const { org: ORG, key: KEY, keyId, exportId } = JSON.parse(readFileSync(join(WORK, "probe.json"), "utf8"));
+  const { org: ORG, key: KEY, keyId, keyRole = "admin", exportId } = JSON.parse(readFileSync(join(WORK, "probe.json"), "utf8"));
   const auth = { authorization: `Bearer ${KEY}` };
   const start = now();
   const t0 = Date.now();
@@ -810,7 +835,7 @@ async function run() {
   const streams = [];
   const streamTask = (async () => {
     if (!exportId) return;
-    const url = `${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
+    const url = `${API}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
     while (!stopping()) {
       const builds = currentBuild ? [currentBuild] : [];
       const onChunk = () => {
@@ -831,7 +856,7 @@ async function run() {
       n += 1;
       const stamp = new Date().toISOString().replace("T", " ").slice(0, 19);
       const record1 = { crm_id: "C001", first_name: "Robert", last_name: "Chen", email_address: "robert.chen@example.com", phone: `(628) 555-${String(1000 + (n % 9000))}`, street_address: "1420 Judah Street Apt 5", city: "San Francisco", state: "CA", zip: "94107", dob: "1985-03-14", last_modified: stamp };
-      const r = await call(WEB, "POST", `/v1/orgs/${ORG}/datasets/default/records/ingest`, KEY, { source: "crm", records: [record1] }, { "idempotency-key": `zd-probe-${start}-${String(n)}` });
+      const r = await call(API, "POST", `/v1/orgs/${ORG}/datasets/default/records/ingest`, KEY, { source: "crm", records: [record1] }, { "idempotency-key": `zd-probe-${start}-${String(n)}` });
       if (r.status !== 202 || !r.json?.job?.id) {
         runs.push({ job: null, submitted: now(), state: `submit ${String(r.status)}`, error: r.text ?? r.error });
         await sleep(10_000);
@@ -842,7 +867,7 @@ async function run() {
       const deadline = Date.now() + 1_800_000;
       for (;;) {
         await sleep(5000);
-        const j = await call(WEB, "GET", `/v1/orgs/${ORG}/datasets/default/jobs/${rec.job}`, KEY);
+        const j = await call(API, "GET", `/v1/orgs/${ORG}/datasets/default/jobs/${rec.job}`, KEY);
         if (j.json?.state) rec.state = j.json.state;
         if (currentBuild && !rec.builds.includes(currentBuild)) rec.builds.push(currentBuild);
         if (TERMINAL.has(rec.state)) {
@@ -900,7 +925,7 @@ async function run() {
     record("healthz", "/api/healthz", await fresh(`${WEB}/api/healthz`));
     if (Date.now() - lastV1 > 2000) {
       lastV1 = Date.now();
-      record("v1", "dataset", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/default`, { headers: auth }));
+      record("v1", "dataset", await fresh(`${API}/v1/orgs/${ORG}/datasets/default`, { headers: auth }));
     }
     if (Date.now() - lastLake > 5000) {
       lastLake = Date.now();
@@ -909,7 +934,7 @@ async function run() {
       // reading `default` failed reads AND runs whether or not a deploy was
       // happening (#1742). A deploy's own lake_migrate on `stream` still
       // meets these reads, which is the collision a customer would see.
-      record("v1-lake", "golden-records", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
+      record("v1-lake", "golden-records", await fresh(`${API}/v1/orgs/${ORG}/datasets/${STREAM_DS}/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
     }
     if (Date.now() - lastLog > 30_000) {
       lastLog = Date.now();
@@ -925,13 +950,20 @@ async function run() {
   // The first release introduces this Service. Read it after the previous
   // colour has retired, using the same short-lived key as the rest of the probe.
   if (env("CHECK_CUSTOMER_API", "0") === "1") {
-    record("customer-api", "dataset", await checkCustomerDataset("http://er-customer-api:8001", ORG, KEY));
+    record("customer-api", "dataset", await checkCustomerDataset(env("CUSTOMER_API_URL", "http://er-customer-api:8001"), ORG, KEY));
   }
   const marksFile = join(WORK, "marks");
   const marks = existsSync(marksFile) ? parseMarks(readFileSync(marksFile, "utf8")) : [];
   const verdict = summarize({ tally, failures, builds: [...buildMap.values()], streams, runs, marks, start, end: now() });
-  const revoke = await call(env("API_URL", "http://er-api:8000"), "DELETE", `/v1/orgs/${ORG}/api-keys/${String(keyId)}`, KEY);
-  verdict.keyRevoked = revoke.status >= 200 && revoke.status < 300;
+  verdict.org = ORG;
+  verdict.keyId = keyId;
+  verdict.keyRole = keyRole;
+  if (keyRole === "viewer") {
+    verdict.keyRevoked = false;
+  } else {
+    const revoke = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${String(keyId)}`, KEY);
+    verdict.keyRevoked = revoke.status >= 200 && revoke.status < 300;
+  }
   writeFileSync(join(WORK, "verdict.json"), JSON.stringify(verdict, null, 2));
   console.log(`PROBE_VERDICT ${JSON.stringify(verdict)}`);
   return exitCodeFor(verdict);

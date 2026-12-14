@@ -94,6 +94,15 @@ test("summarize passes only with zero failures and two builds seen", () => {
   assert.equal(v.runSpannedFlip, false);
 });
 
+test("a probe key left live fails the verdict even when every request passed", () => {
+  const v = summarize(base);
+  assert.equal(exitCodeFor({ ...v, keyRevoked: false }), 1);
+  assert.equal(exitCodeFor({ ...v, keyRevoked: true }), 0);
+  const judged = judge({ ...v, keyRevoked: false });
+  assert.equal(judged.outcome, "fail");
+  assert.match(renderReport(judged), /probe key was not revoked/);
+});
+
 test("summarize calls one build inconclusive, never a pass", () => {
   const v = summarize({ ...base, builds: [base.builds[0]] });
   assert.equal(v.outcome, "inconclusive");

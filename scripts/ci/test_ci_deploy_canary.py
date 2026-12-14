@@ -1,5 +1,10 @@
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,6 +29,80 @@ class DeployCanaryContract(unittest.TestCase):
         deploy_role = (ROOT / "infra/terraform/envs/prod/ci-deploy.tf").read_text()
         self.assertIn('"cloudwatch:PutMetricData"', deploy_role)
         self.assertIn('values   = ["ER/Deploy"]', deploy_role)
+
+    def test_prod_deploy_runs_a_public_read_only_probe_around_the_release(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        prod = workflow.split("  deploy-prod:\n", 1)[1]
+        self.assertIn("issues: read", prod)
+        self.assertIn('DEPLOY_PROBE_SOFT: "1"', prod)
+        self.assertIn('CANARY_MODE: "auto"', prod)
+        self.assertIn('PROBE_KEY_ROLE: "viewer"', prod)
+        self.assertIn('RUNS: "off"', prod)
+        self.assertIn('WEB_URL: "https://dupezero.com"', prod)
+        self.assertIn('API_URL: "https://api.dupezero.com"', prod)
+        self.assertIn("Start the deploy probe", prod)
+        self.assertIn("Wait for the deploy probe", prod)
+        self.assertIn("bash scripts/ci/deploy-probe.sh launch", prod)
+        for phase in ("deploy-inactive", "smoke", "cutover", "retire"):
+            self.assertIn(f"bash scripts/ci/deploy-probe.sh mark {phase}", prod)
+        self.assertIn("Deploy probe verdict", prod)
+        self.assertIn("if: always() && steps.probe.outcome != 'skipped'", prod)
+
+    def test_public_probe_urls_do_not_change_internal_setup_or_cleanup(self):
+        probe = (ROOT / "scripts/ci/deploy-probe.sh").read_text()
+        self.assertIn('PROBE_KEY_ROLE, value: "${PROBE_KEY_ROLE:-admin}"', probe)
+        self.assertIn('WEB_URL, value: "${WEB_URL:-http://er-web:3000}"', probe)
+        self.assertIn('API_URL, value: "${API_URL:-http://er-api:8000}"', probe)
+        self.assertIn('CUSTOMER_API_URL, value: "${CUSTOMER_API_URL:-http://er-customer-api:8001}"', probe)
+        self.assertIn("revoke_readonly_key", probe)
+        script = (ROOT / "scripts/ci/deploy-probe.mjs").read_text()
+        self.assertIn('const API = env("API_URL", "http://er-api:8000");', script)
+        self.assertIn('const ROLE = env("PROBE_KEY_ROLE", "admin");', script)
+        self.assertIn('env("CUSTOMER_API_URL", "http://er-customer-api:8001")', script)
+
+    def test_rendered_prod_job_separates_setup_and_probe_edges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            capture = root / "job.yaml"
+            kubectl = bin_dir / "kubectl"
+            kubectl.write_text(f"""#!/usr/bin/env bash
+case "$*" in
+  *"get svc er-web"*) printf 'blue\\n' ;;
+  *"get deploy/web-api-blue"*) printf 'registry/er-web@sha256:old\\n' ;;
+  *"apply -f -"*) cat > '{capture}' ;;
+esac
+""")
+            kubectl.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ['PATH']}",
+                CI_NAMESPACE="app",
+                PROBE_ID="contract",
+                CANARY_MODE="auto",
+                PROBE_KEY_ROLE="viewer",
+                WEB_URL="https://dupezero.com",
+                API_URL="https://api.dupezero.com",
+                CUSTOMER_API_URL="https://api.dupezero.com",
+                GITHUB_ENV=str(root / "github-env"),
+            )
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/deploy-probe.sh"), "launch"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            job = yaml.safe_load(capture.read_text())
+            setup = job["spec"]["template"]["spec"]["initContainers"][0]
+            probe = job["spec"]["template"]["spec"]["containers"][0]
+            setup_env = {item["name"]: item.get("value") for item in setup["env"]}
+            probe_env = {item["name"]: item.get("value") for item in probe["env"]}
+            self.assertEqual(setup_env["API_URL"], "http://er-api:8000")
+            self.assertEqual(setup_env["PROBE_KEY_ROLE"], "viewer")
+            self.assertEqual(probe_env["WEB_URL"], "https://dupezero.com")
+            self.assertEqual(probe_env["API_URL"], "https://api.dupezero.com")
+            self.assertEqual(probe_env["CUSTOMER_API_URL"], "https://api.dupezero.com")
+            self.assertNotIn("OPERATOR_TOKEN", probe_env)
 
     def test_runbook_covers_the_verdict_drain_and_flip_back(self):
         runbook = (ROOT / ".claude/skills/ci-and-supply-chain/references/deploy-canary.md").read_text()
