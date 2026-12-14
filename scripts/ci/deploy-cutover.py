@@ -185,16 +185,20 @@ class Cutover:
                 return
             time.sleep(5)
 
-    def wait_drained(self, ips):
+    def wait_for_deregistration(self, ips):
         deadline = time.monotonic() + 300
         while True:
-            if all(states.get(ip) in (None, 'unused')
+            # Draining is the safe steady state for a long response: the ALB
+            # sends no new work to these targets while their existing streams
+            # finish. Retirement separately waits for the pod's connection
+            # count to reach zero before it scales anything down.
+            if all(states.get(ip) in (None, 'unused', 'draining')
                    for _, states, expected in self.health_checks(ips) for ip in expected):
                 if self.browser_group:
-                    print('ALB browser targets drained on port 8002', flush=True)
+                    print('ALB old targets stopped receiving new requests', flush=True)
                 return
             if time.monotonic() >= deadline:
-                raise RuntimeError('old targets are still registered or draining; retain old pods')
+                raise RuntimeError('old targets are still serving new requests; retain old pods')
             time.sleep(5)
 
     def selected_color(self):
@@ -226,7 +230,7 @@ class Cutover:
                 raise RuntimeError('Service did not select the replacement colour')
             if self.group:
                 self.verify_public(new_ips)
-                self.wait_drained(old_ips)
+                self.wait_for_deregistration(old_ips)
         except Exception:
             print('::error::cutover verification failed; restoring the old colour', flush=True)
             try:
@@ -244,11 +248,11 @@ class Cutover:
                 print(f'::error::rollback needs operator attention: {type(rollback_error).__name__}',
                       flush=True)
             raise
-        print(f'traffic is verified on {self.target}; old targets drained', flush=True)
+        print(f'traffic is verified on {self.target}; old targets stopped receiving new requests', flush=True)
         with Path(self.env['GITHUB_STEP_SUMMARY']).open('a') as summary:
             summary.write(f'### Cut over to `{self.target}`\n\n'
                           'Selector verified; ALB/public checks completed where configured.\n'
-                          f'The `{self.live}` deployment can now be retired.\n')
+                          f'The `{self.live}` deployment can now be retired after its connections drain.\n')
 
 
 if __name__ == '__main__':

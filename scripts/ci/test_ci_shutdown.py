@@ -25,7 +25,7 @@ class ShutdownContract(unittest.TestCase):
 
     def test_alb_and_node_connection_timeouts_cover_each_other(self):
         edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()
-        self.assertEqual(edge.count("deregistration_delay = 45"), 3)
+        self.assertEqual(edge.count("deregistration_delay = 3600"), 3)
         self.assertIn("idle_timeout = 60", edge)
         dockerfile = (ROOT / "frontend/Dockerfile").read_text()
         self.assertIn("KEEP_ALIVE_TIMEOUT=65000", dockerfile)

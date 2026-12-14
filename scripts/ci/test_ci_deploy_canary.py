@@ -104,6 +104,14 @@ esac
             self.assertEqual(probe_env["CUSTOMER_API_URL"], "https://api.dupezero.com")
             self.assertNotIn("OPERATOR_TOKEN", probe_env)
 
+    def test_control_plane_mutation_manifest_is_logged_before_cutover(self):
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        prod = workflow.split("  deploy-prod:\n", 1)[1]
+        self.assertLess(prod.index("name: Deploy the inactive colour"), prod.index("name: Report the read-only control-plane mutation manifest"))
+        self.assertLess(prod.index("name: Report the read-only control-plane mutation manifest"), prod.index("name: Cut over"))
+        script = (ROOT / "scripts/ci/deploy-migration-plan.sh").read_text()
+        self.assertIn("er-server migrate --plan --json", script)
+
     def test_runbook_covers_the_verdict_drain_and_flip_back(self):
         runbook = (ROOT / ".claude/skills/ci-and-supply-chain/references/deploy-canary.md").read_text()
         self.assertIn("api.dupezero.com", runbook)

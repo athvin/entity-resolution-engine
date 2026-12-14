@@ -322,6 +322,11 @@ jobs:
           bash scripts/ci/deploy-probe.sh mark deploy-inactive
           bash scripts/ci/deploy-inactive-colour.sh
 
+      - name: Report the read-only control-plane mutation manifest
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+        run: bash scripts/ci/deploy-migration-plan.sh
+
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
         # deletes it, so this is the one moment its pods, events and logs can
@@ -559,6 +564,11 @@ jobs:
         run: |
           bash scripts/ci/deploy-probe.sh mark deploy-inactive
           bash scripts/ci/deploy-inactive-colour.sh
+
+      - name: Report the read-only control-plane mutation manifest
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+        run: bash scripts/ci/deploy-migration-plan.sh
 
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
