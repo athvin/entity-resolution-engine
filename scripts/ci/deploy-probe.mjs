@@ -50,9 +50,17 @@
  * Exit (run): 0 pass · 1 failures · 3 inconclusive (no flip observed).
  */
 import http from "node:http";
+import https from "node:https";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+export function requestTransport(url) {
+  const protocol = new URL(url).protocol;
+  if (protocol === "https:") return https;
+  if (protocol === "http:") return http;
+  throw new Error(`unsupported protocol ${protocol}`);
+}
 
 // ---------------------------------------------------------------- pure parts
 // Exported for deploy-probe.test.mjs. Nothing below this line until `main`
@@ -415,7 +423,7 @@ const now = () => new Date().toISOString();
 function fresh(url, { method = "GET", headers = {}, body, timeoutMs = 10_000 } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const req = http.request(url, { method, agent: false, headers: { connection: "close", ...headers } }, (res) => {
+    const req = requestTransport(url).request(url, { method, agent: false, headers: { connection: "close", ...headers } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () =>
@@ -457,6 +465,19 @@ export async function checkCustomerDataset(base, org, key) {
     : { status: result.status, error: "customer dataset read failed" };
 }
 
+export async function revokeStaleKeys(base, org, token) {
+  const listed = await call(base, "GET", `/v1/orgs/${encodeURIComponent(org)}/api-keys`, token);
+  if (listed.status >= 300) throw new Error(`list stale canary keys: ${String(listed.status)} ${listed.text}`);
+  let count = 0;
+  for (const key of listed.json?.keys ?? []) {
+    if (key.revoked_at) continue;
+    const revoked = await call(base, "DELETE", `/v1/orgs/${encodeURIComponent(org)}/api-keys/${key.id}`, token);
+    if (revoked.status >= 300) throw new Error(`revoke stale canary key ${key.id}: ${String(revoked.status)} ${revoked.text}`);
+    count += 1;
+  }
+  return count;
+}
+
 function multipartCsv(filename, content) {
   const boundary = `zdprobe${String(Date.now())}`;
   const body = Buffer.concat([
@@ -489,7 +510,7 @@ export function readSlowly(url, { headers = {}, streamMs, stopping, onChunk = ()
       s.end ??= now();
       resolve(s);
     };
-    const req = http.request(url, { agent: false, headers: { connection: "close", ...headers } }, (res) => {
+    const req = requestTransport(url).request(url, { agent: false, headers: { connection: "close", ...headers } }, (res) => {
       s.status = res.statusCode;
       s.expected = Number(res.headers["content-length"] ?? 0) || null;
       const rate = Math.max(16 * 1024, (s.expected ?? 8 * 1024 * 1024) / (streamMs / 1000));
@@ -667,6 +688,9 @@ async function setup() {
       d = await call(API, "GET", `/v1/orgs/${ORG}/datasets/${ds}`, OP);
     }
   }
+
+  const staleKeys = await revokeStaleKeys(API, ORG, OP);
+  if (staleKeys) log(`revoked ${String(staleKeys)} stale canary key(s)`);
 
   const minted = await call(API, "POST", `/v1/orgs/${ORG}/api-keys`, OP, { role: "admin" });
   if (minted.status >= 300 || !minted.json?.key) throw new Error(`mint key: ${String(minted.status)} ${minted.text}`);

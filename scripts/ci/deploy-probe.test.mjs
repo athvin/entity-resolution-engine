@@ -6,9 +6,11 @@
 //   node --test scripts/ci/deploy-probe.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import http from "node:http";
 import { createServer } from "node:http";
+import https from "node:https";
 
-import { checkCustomerDataset, dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, summarize, synthCrmCsv } from "./deploy-probe.mjs";
+import { checkCustomerDataset, dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, requestTransport, revokeStaleKeys, summarize, synthCrmCsv } from "./deploy-probe.mjs";
 
 // The shape of a real App Router page from er-web (dev `ci`, 2026-12-05):
 // assets as src/href attributes, the build id escaped inside the flight data.
@@ -67,6 +69,36 @@ test("the Rust customer probe reads the named dataset with the canary key", asyn
     assert.deepEqual(await checkCustomerDataset(base, "deploy-canary", "fixture-key"), { status: 200 });
     name = "other";
     assert.ok((await checkCustomerDataset(base, "deploy-canary", "fixture-key")).error);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("public probe requests select HTTPS and refuse other protocols", () => {
+  assert.equal(requestTransport("https://dupezero.com"), https);
+  assert.equal(requestTransport("http://er-web:3000"), http);
+  assert.throws(() => requestTransport("file:///etc/passwd"), /unsupported protocol/);
+});
+
+test("setup revokes only live stale keys in the canary org", async () => {
+  const revoked = [];
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer operator");
+    if (req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ keys: [{ id: "live", revoked_at: null }, { id: "old", revoked_at: "2026-01-01T00:00:00Z" }] }));
+    } else {
+      assert.equal(req.method, "DELETE");
+      revoked.push(req.url);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ revoked: true }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    assert.equal(await revokeStaleKeys(base, "deploy-canary", "operator"), 1);
+    assert.deepEqual(revoked, ["/v1/orgs/deploy-canary/api-keys/live"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
