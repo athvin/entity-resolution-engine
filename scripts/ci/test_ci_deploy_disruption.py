@@ -72,6 +72,9 @@ class DisruptionRunner:
             return Completed("{}")
         if args[:4] == ["aws", "eks", "list-pod-identity-associations", "--cluster-name"]:
             return Completed(json.dumps({"associations": [self.association]}))
+        if args[:3] == ["kubectl", "-n", "reloader"]:
+            if args[3:6] == ["rollout", "status", "deploy/reloader-reloader"]:
+                return Completed("")
         if args[:3] == ["kubectl", "-n", "app"]:
             rest = args[3:]
             if rest[:3] == ["get", "svc", "er-web"]:
@@ -129,6 +132,8 @@ class DisruptionTest(unittest.TestCase):
         for key, value in json.loads(self.original).items():
             self.assertEqual(rotated[key], value)
         self.assertEqual(json.loads(self.runner.puts[1]), json.loads(self.original))
+        self.assertTrue(evidence["secretRotation"]["reloaderReady"])
+        self.assertEqual(evidence["secretRotation"]["status"], "passed")
         self.assertEqual(len(self.runner.annotations), 2)
         self.assertEqual([pod["uid"] for pod in evidence["secretRotation"]["before"]["pods"]], ["uid-0-0", "uid-0-1"])
         self.assertEqual([pod["uid"] for pod in evidence["secretRotation"]["afterNonce"]["pods"]], ["uid-1-0", "uid-1-1"])
@@ -152,6 +157,10 @@ class DisruptionTest(unittest.TestCase):
             self.module.wait_rollout = original_wait
         self.assertEqual(json.loads(self.runner.puts[-1]), json.loads(self.original))
         self.assertEqual(json.loads(self.runner.current), json.loads(self.original))
+        evidence = json.loads(self.runner.evidence.read_text())
+        self.assertEqual(evidence["secretRotation"]["status"], "failed")
+        self.assertTrue(evidence["secretRotation"]["sourceRestoredOnCleanup"])
+        self.assertIn("currentPods", evidence["secretRotation"])
 
     def test_node_drain_evicts_one_replica_and_restores_scheduling(self):
         evidence = self.module.main(["drain"], runner=self.runner, sleeper=lambda _: None)
