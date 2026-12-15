@@ -101,6 +101,10 @@ on:
         type: choice
         options: [prod]
         default: prod
+      exercise_disruptions:
+        description: Exercise a forced ExternalSecret rotation and one-pod node drain with the probe
+        type: boolean
+        default: false
 
 concurrency:
   # A merge landing while a deploy is in flight waits its turn.
@@ -631,6 +635,30 @@ jobs:
           TARGET: ${{ steps.colour.outputs.target }}
           EXPECTED_IMAGE: ${{ steps.digests.outputs.er_api }}
         run: bash scripts/ci/deploy-schema-contract.sh
+
+      - name: Exercise a forced ExternalSecret rotation
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        env:
+          DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+        run: |
+          bash scripts/ci/deploy-probe.sh mark secret-rotation
+          python3 scripts/ci/deploy-disruption.py secret
+
+      - name: Exercise an EKS node drain
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        env:
+          DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+        run: |
+          bash scripts/ci/deploy-probe.sh mark node-drain
+          python3 scripts/ci/deploy-disruption.py drain
+
+      - name: Retain the disruption evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-disruption-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy-disruption-evidence.json
+          if-no-files-found: ignore
 
       # Only after the release is serving: the deployed pointer must name what
       # production runs, never what it was about to run.
