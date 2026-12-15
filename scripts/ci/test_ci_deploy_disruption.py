@@ -176,6 +176,12 @@ class DisruptionTest(unittest.TestCase):
         self.assertEqual(evidence["nodeDrain"]["survivingUid"], "uid-0-1")
         self.assertEqual(evidence["nodeDrain"]["pdb"]["minAvailable"], 1)
         self.assertEqual(evidence["nodeDrain"]["podIdentity"]["roleArn"], self.association["roleArn"])
+    def test_oidc_session_covers_the_forced_drain_window(self):
+        role = (ROOT / "infra/terraform/envs/prod/ci-deploy.tf").read_text()
+        workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+        self.assertIn("max_session_duration = 10800", role)
+        self.assertIn("role-duration-seconds: 10800", workflow)
+        self.assertIn("timeout-minutes: 180", workflow)
 
 
 if __name__ == "__main__":
