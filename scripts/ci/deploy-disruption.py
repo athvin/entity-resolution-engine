@@ -301,7 +301,7 @@ def node_drain(runner, sleeper):
         runner(["kubectl", "-n", namespace, "cordon", node])
         runner([
             "kubectl", "-n", namespace, "drain", node,
-            "--ignore-daemonsets", "--delete-emptydir-data", "--grace-period=-1", "--timeout=20m",
+            "--ignore-daemonsets", "--delete-emptydir-data", "--grace-period=-1", "--timeout=65m",
             "--pod-selector", selector,
         ])
 

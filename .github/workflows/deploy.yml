@@ -434,8 +434,9 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    # Leave time for a full Helm wait and atomic rollback, plus deployment steps.
-    timeout-minutes: 90
+    # Leave time for Helm plus forced drains, which may each wait for a
+    # 20-minute throttled export. Ordinary deploys retain their own step bounds.
+    timeout-minutes: 180
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-prod
@@ -452,6 +453,7 @@ jobs:
       CANARY_MODE: "auto"
       PROBE_KEY_ROLE: "viewer"
       RUNS: "off"
+      MAX_SECONDS: ${{ inputs.exercise_disruptions && '10800' || '5400' }}
       CHECK_CUSTOMER_API: "1"
       WEB_URL: "https://dupezero.com"
       API_URL: "https://api.dupezero.com"
@@ -640,6 +642,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
         env:
           DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+          DISRUPTION_TIMEOUT_SECONDS: "3600"
         run: |
           bash scripts/ci/deploy-probe.sh mark secret-rotation
           python3 scripts/ci/deploy-disruption.py secret
@@ -648,6 +651,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
         env:
           DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+          DISRUPTION_TIMEOUT_SECONDS: "3600"
         run: |
           bash scripts/ci/deploy-probe.sh mark node-drain
           python3 scripts/ci/deploy-disruption.py drain
