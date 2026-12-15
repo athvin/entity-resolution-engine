@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class ShutdownContract(unittest.TestCase):
-    def test_web_drains_before_api_within_the_pod_budget(self):
+    def test_both_containers_wait_for_external_connections(self):
         rendered = subprocess.check_output([
             "helm", "template", "er-platform", "infra/k8s/charts/er-platform",
             "--namespace", "ci", "--set", "developer=ci",
@@ -20,8 +20,17 @@ class ShutdownContract(unittest.TestCase):
         spec = deployment["spec"]["template"]["spec"]
         self.assertEqual(spec["terminationGracePeriodSeconds"], 3600)
         containers = {container["name"]: container for container in spec["containers"]}
-        self.assertEqual(containers["er-web"]["lifecycle"]["preStop"]["sleep"]["seconds"], 5)
-        self.assertEqual(containers["er-server"]["lifecycle"]["preStop"]["sleep"]["seconds"], 45)
+        hooks = [containers[name]["lifecycle"]["preStop"]["exec"]["command"] for name in ("er-web", "er-server")]
+        self.assertEqual(hooks[0], hooks[1])
+        self.assertEqual(hooks[0][:2], ["/bin/sh", "-c"])
+        script = hooks[0][2]
+        self.assertIn("sleep 45", script)
+        for port in ("0BB8", "1F41", "1F42"):
+            self.assertIn(port, script)
+        self.assertIn("remaining=710", script)
+        self.assertNotIn("sleep:", containers["er-web"]["lifecycle"]["preStop"])
+        syntax = subprocess.run(["/bin/sh", "-n"], input=script, text=True, capture_output=True, check=False)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
     def test_alb_and_node_connection_timeouts_cover_each_other(self):
         edge = (ROOT / "infra/terraform/envs/prod/edge.tf").read_text()

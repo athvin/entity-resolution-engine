@@ -74,7 +74,7 @@ job instead — `terraform plan` is the worked example.
 | Job | Status-check context | Timeout | Condition |
 |---|---|---|---|
 | `deploy-dev` | deploy dev (ci namespace) | 90 | `${{ vars.ER_DEV_DEPLOY_ENABLED == 'true' }}` |
-| `deploy-prod` | deploy prod (app namespace) | 90 | `(github.event_name == 'workflow_dispatch' && inputs.environment != 'dev') \|\| (github.eve …` |
+| `deploy-prod` | deploy prod (app namespace) | 180 | `(github.event_name == 'workflow_dispatch' && inputs.environment != 'dev') \|\| (github.eve …` |
 
 ### `devcontainer.yml`
 

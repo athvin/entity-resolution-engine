@@ -170,6 +170,7 @@ class DisruptionTest(unittest.TestCase):
         drain = self.runner.drains[0]
         self.assertIn("--delete-emptydir-data", drain)
         self.assertIn("--grace-period=-1", drain)
+        self.assertIn("--timeout=65m", drain)
         self.assertIn("app.kubernetes.io/name=web-api,app.kubernetes.io/instance=er-platform,er.dupezero.com/color=blue", drain)
         self.assertEqual(evidence["nodeDrain"]["evictedUid"], "uid-0-0")
         self.assertEqual(evidence["nodeDrain"]["survivingUid"], "uid-0-1")

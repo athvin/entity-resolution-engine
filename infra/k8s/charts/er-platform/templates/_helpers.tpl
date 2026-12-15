@@ -60,6 +60,42 @@ er.dupezero.com/color: {{ . }}
 {{- if eq .Values.color.active "blue" -}}green{{- else -}}blue{{- end -}}
 {{- end }}
 
+{{/* Keep both application containers alive until the external listeners drain.
+     The er-web loopback connection to er-server:8000 is deliberately excluded;
+     each response on it has a corresponding external listener below. */}}
+{{- define "er-platform.connectionDrainPreStop" -}}
+exec:
+  command:
+    - /bin/sh
+    - -c
+    - |
+      connection_count() {
+        count=0
+        for file in /proc/net/tcp /proc/net/tcp6; do
+          [ -r "$file" ] || continue
+          while read -r _ local _ state _; do
+            [ "$state" = 01 ] || continue
+            case "${local##*:}" in
+              0BB8|1F41|1F42) count=$((count + 1)) ;;
+            esac
+          done < "$file"
+        done
+        printf '%s\n' "$count"
+      }
+      sleep 45
+      remaining=710
+      while [ "$remaining" -gt 0 ]; do
+        connections="$(connection_count)"
+        if [ "$connections" -eq 0 ]; then
+          exit 0
+        fi
+        remaining=$((remaining - 1))
+        sleep 5
+      done
+      printf 'external listeners still have %s established connections after drain\n' "$connections" >&2
+      exit 1
+{{- end }}
+
 {{/* Image ref for a component: (dict "root" . "image" .Values.images.api).
      Digest beats tag (§14.2 promote-by-digest); component tag beats the
      shared default. */}}
