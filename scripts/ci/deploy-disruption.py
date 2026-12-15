@@ -136,14 +136,15 @@ def pod_identity(runner, cluster, namespace):
     }
 
 
-def wait_for(description, predicate, sleeper):
+def wait_for(description, predicate, sleeper, diagnostics=None):
     deadline = time.monotonic() + timeout_seconds()
     while True:
         result = predicate()
         if result is not None:
             return result
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"timed out waiting for {description}")
+            detail = "" if diagnostics is None else f"; {diagnostics()}"
+            raise RuntimeError(f"timed out waiting for {description}{detail}")
         sleeper(poll_seconds())
 
 
@@ -180,7 +181,12 @@ def wait_rollout(runner, namespace, colour, previous_uids, sleeper):
             return require_pair(current)
         return None
 
-    return wait_for("both web replicas to roll", rolled, sleeper)
+    return wait_for(
+        "both web replicas to roll",
+        rolled,
+        sleeper,
+        diagnostics=lambda: {"pods": pod_summary(all_pods(runner, namespace, colour)), "previousUids": sorted(previous)},
+    )
 
 
 def get_secret(runner):
@@ -209,6 +215,7 @@ def restore_secret(runner, namespace, original):
 def secret_rotation(runner, sleeper):
     namespace = os.environ.get("CI_NAMESPACE", "app")
     cluster = os.environ.get("CLUSTER", "er-prod")
+    runner(["kubectl", "-n", "reloader", "rollout", "status", "deploy/reloader-reloader", "--timeout=120s"])
     colour = active_colour(runner, namespace)
     before = require_pair(ready_pods(runner, namespace, colour))
     before_pdb = pdb(runner, namespace, colour)
@@ -220,33 +227,56 @@ def secret_rotation(runner, sleeper):
     rotated = json.dumps(values, separators=(",", ":"))
     modified = False
     evidence = load_evidence()
+    evidence["secretRotation"] = {
+        "status": "started",
+        "colour": colour,
+        "before": {"pods": before, "pdb": before_pdb},
+        "podIdentity": identity,
+        "reloaderReady": True,
+    }
+    save_evidence(evidence)
     try:
         put_secret(runner, rotated)
         modified = True
+        evidence["secretRotation"]["sourceVersionChanged"] = True
+        save_evidence(evidence)
+        print("secret rotation: source version changed; forcing ExternalSecret synchronization", flush=True)
         force_sync(runner, namespace)
         wait_projected_nonce(runner, namespace, nonce, sleeper)
+        evidence["secretRotation"]["projectedNonceObserved"] = True
+        save_evidence(evidence)
+        print("secret rotation: projected nonce observed; waiting for both replicas", flush=True)
         after_nonce = wait_rollout(runner, namespace, colour, [pod["uid"] for pod in before], sleeper)
+        evidence["secretRotation"]["afterNonce"] = {"pods": after_nonce, "pdb": pdb(runner, namespace, colour)}
+        save_evidence(evidence)
+        print("secret rotation: both replicas rolled; restoring the original secret", flush=True)
         if pod_identity(runner, cluster, namespace) != identity:
             raise RuntimeError("pod-identity association changed during secret rotation")
         put_secret(runner, original)
         modified = False
+        evidence["secretRotation"]["sourceRestored"] = True
+        save_evidence(evidence)
         force_sync(runner, namespace)
         wait_projected_nonce(runner, namespace, None, sleeper)
         after_restore = wait_rollout(runner, namespace, colour, [pod["uid"] for pod in after_nonce], sleeper)
         if pod_identity(runner, cluster, namespace) != identity:
             raise RuntimeError("pod-identity association changed during secret restoration")
+    except Exception as error:
+        evidence["secretRotation"]["status"] = "failed"
+        evidence["secretRotation"]["error"] = str(error)
+        evidence["secretRotation"]["currentPods"] = pod_summary(all_pods(runner, namespace, colour))
+        save_evidence(evidence)
+        raise
     finally:
         if modified:
             restore_secret(runner, namespace, original)
-    evidence["secretRotation"] = {
-        "colour": colour,
-        "before": {"pods": before, "pdb": before_pdb},
-        "afterNonce": {"pods": after_nonce, "pdb": pdb(runner, namespace, colour)},
+            evidence["secretRotation"]["sourceRestoredOnCleanup"] = True
+            save_evidence(evidence)
+    evidence["secretRotation"].update({
+        "status": "passed",
         "afterRestore": {"pods": after_restore, "pdb": pdb(runner, namespace, colour)},
-        "podIdentity": identity,
-        "sourceVersionChanged": True,
         "projectedNonceRemoved": True,
-    }
+    })
     save_evidence(evidence)
     print(f"secret rotation: both replicas rolled twice; original secret restored; pod identity {identity['associationId']} unchanged")
     return evidence

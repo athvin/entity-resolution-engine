@@ -82,6 +82,24 @@ helm --kube-context "$CONTEXT" upgrade --install external-secrets \
 	--version "$ESO_CHART_VERSION" \
 	--namespace external-secrets --create-namespace --wait --timeout 5m
 
+# ESO changes the Secret; Reloader performs the rolling restart. The chart used
+# to carry reloader.stakater.com/auto annotations without any controller behind
+# them, which production run 49429507333 proved could not roll either replica.
+# Scoped mode creates Roles only in this environment's application namespace
+# and the release namespace instead of a cluster-wide write grant.
+RELOADER_CHART_VERSION=2.2.21
+case "$ENV" in
+dev) WATCH_NAMESPACE=ci ;;
+prod) WATCH_NAMESPACE=app ;;
+esac
+helm repo add stakater https://stakater.github.io/stakater-charts >/dev/null 2>&1 || true
+helm --kube-context "$CONTEXT" upgrade --install reloader \
+	stakater/reloader \
+	--version "$RELOADER_CHART_VERSION" \
+	--namespace reloader --create-namespace --wait --timeout 5m \
+	-f infra/k8s/secrets/reloader-values.yaml \
+	--set "reloader.namespaces={$WATCH_NAMESPACE}"
+
 SURFACES=(
 	"infra/k8s/nodepools/"
 	"infra/k8s/nodepools/$ENV/"
