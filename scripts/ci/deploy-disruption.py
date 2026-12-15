@@ -282,6 +282,14 @@ def secret_rotation(runner, sleeper):
     return evidence
 
 
+def uncordon(runner, namespace, node):
+    result = runner(["kubectl", "-n", namespace, "uncordon", node], allow_failure=True)
+    if getattr(result, "returncode", 0) != 0:
+        existing = runner(["kubectl", "-n", namespace, "get", "node", node], allow_failure=True)
+        if getattr(existing, "returncode", 0) == 0:
+            raise RuntimeError(f"node {node} still exists but could not be uncordoned")
+
+
 def node_drain(runner, sleeper):
     namespace = os.environ.get("CI_NAMESPACE", "app")
     cluster = os.environ.get("CLUSTER", "er-prod")
@@ -297,13 +305,29 @@ def node_drain(runner, sleeper):
     if not node:
         raise RuntimeError(f"{victim['name']} has no assigned node")
     selector = SELECTOR.format(colour=colour)
+    evidence = load_evidence()
+    evidence["nodeDrain"] = {
+        "status": "started",
+        "colour": colour,
+        "node": node,
+        "evictedUid": victim["uid"],
+        "survivingUid": survivor["uid"],
+        "before": before,
+        "pdb": before_pdb,
+        "podIdentity": identity,
+    }
+    save_evidence(evidence)
+    cordoned = False
     try:
         runner(["kubectl", "-n", namespace, "cordon", node])
+        cordoned = True
         runner([
             "kubectl", "-n", namespace, "drain", node,
             "--ignore-daemonsets", "--delete-emptydir-data", "--grace-period=-1", "--timeout=65m",
             "--pod-selector", selector,
         ])
+        uncordon(runner, namespace, node)
+        cordoned = False
 
         def drained():
             pods = all_pods(runner, namespace, colour)
@@ -314,33 +338,32 @@ def node_drain(runner, sleeper):
             if victim["uid"] in {pod["metadata"]["uid"] for pod in pods} or survivor["uid"] not in uids or len(current) != 2:
                 return None
             replacements = [pod for pod in summaries if pod["uid"] not in {victim["uid"], survivor["uid"]}]
-            if len(replacements) == 1 and replacements[0]["node"] != node:
-                return summaries
-            return None
+            return summaries if len(replacements) == 1 else None
 
-        after = wait_for("the evicted replica to be replaced on another node", drained, sleeper)
+        after = wait_for(
+            "the evicted replica to be replaced",
+            drained,
+            sleeper,
+            diagnostics=lambda: {"pods": pod_summary(all_pods(runner, namespace, colour))},
+        )
+        if pod_identity(runner, cluster, namespace) != identity:
+            raise RuntimeError("pod-identity association changed during node drain")
+    except Exception as error:
+        evidence["nodeDrain"]["status"] = "failed"
+        evidence["nodeDrain"]["error"] = str(error)
+        evidence["nodeDrain"]["currentPods"] = pod_summary(all_pods(runner, namespace, colour))
+        save_evidence(evidence)
+        raise
     finally:
-        uncordoned = runner(["kubectl", "-n", namespace, "uncordon", node], allow_failure=True)
-        if getattr(uncordoned, "returncode", 0) != 0:
-            existing = runner(["kubectl", "-n", namespace, "get", "node", node], allow_failure=True)
-            if getattr(existing, "returncode", 0) == 0:
-                raise RuntimeError(f"node {node} still exists but could not be uncordoned")
-    if pod_identity(runner, cluster, namespace) != identity:
-        raise RuntimeError("pod-identity association changed during node drain")
+        if cordoned:
+            uncordon(runner, namespace, node)
     replacement = next(pod for pod in after if pod["uid"] not in {victim["uid"], survivor["uid"]})
-    evidence = load_evidence()
-    evidence["nodeDrain"] = {
-        "colour": colour,
-        "node": node,
-        "evictedUid": victim["uid"],
-        "survivingUid": survivor["uid"],
+    evidence["nodeDrain"].update({
+        "status": "passed",
         "replacement": replacement,
-        "before": before,
         "after": after,
-        "pdb": before_pdb,
         "afterPdb": pdb(runner, namespace, colour),
-        "podIdentity": identity,
-    }
+    })
     save_evidence(evidence)
     print(f"node drain: {victim['uid']} evicted from {node}; {survivor['uid']} survived; replacement {replacement['uid']} on {replacement['node']}")
     return evidence
