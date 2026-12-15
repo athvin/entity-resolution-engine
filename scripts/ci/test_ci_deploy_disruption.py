@@ -46,7 +46,9 @@ class DisruptionRunner:
 
     def pods(self):
         if self.drained:
-            return [self.pod("uid-0-1", "node-1"), self.pod("uid-drain-0", "node-2")]
+            if not self.uncordons:
+                return [self.pod("uid-0-1", "node-1")]
+            return [self.pod("uid-0-1", "node-1"), self.pod("uid-drain-0", "node-0")]
         if self.projected_generation != self.generation:
             self.generation = self.projected_generation
         return [self.pod(f"uid-{self.generation}-{index}", f"node-{index}") for index in range(2)]
