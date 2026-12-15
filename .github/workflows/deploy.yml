@@ -482,6 +482,7 @@ jobs:
           # subject is pinned to `ref:refs/heads/main`; a `workflow_run` run
           # executes in the default-branch context, so the claim matches.
           role-to-assume: arn:aws:iam::797781631727:role/er-ci-deploy-prod
+          role-duration-seconds: 10800
           aws-region: us-east-2
       - name: Resolve image digests
         id: digests

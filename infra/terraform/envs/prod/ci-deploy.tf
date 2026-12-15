@@ -62,9 +62,11 @@ data "aws_iam_policy_document" "ci_deploy_prod_trust" {
 }
 
 resource "aws_iam_role" "ci_deploy_prod" {
-  name                 = "er-ci-deploy-prod"
-  assume_role_policy   = data.aws_iam_policy_document.ci_deploy_prod_trust.json
-  max_session_duration = 3600
+  name               = "er-ci-deploy-prod"
+  assume_role_policy = data.aws_iam_policy_document.ci_deploy_prod_trust.json
+  # Forced disruption proofs can hold three throttled exports in sequence.
+  # The workflow's three-hour job and OIDC duration must agree with this cap.
+  max_session_duration = 10800
 }
 
 data "aws_iam_policy_document" "ci_deploy_prod" {
