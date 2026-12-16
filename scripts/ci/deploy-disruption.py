@@ -172,7 +172,8 @@ def log_terminating(runner, namespace, pods):
             continue
         for container in ("er-web", "er-server"):
             result = runner([
-                "kubectl", "-n", namespace, "logs", metadata["name"], "-c", container, "--tail=12",
+                "kubectl", "-n", namespace, "exec", metadata["name"], "-c", container,
+                "--", "cat", "/dev/termination-log",
             ], allow_failure=True)
             if result.stdout.strip():
                 print(f"{metadata['name']}/{container}: {result.stdout.strip()}", flush=True)
