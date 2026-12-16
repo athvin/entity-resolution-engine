@@ -86,7 +86,7 @@ exec:
       remaining=710
       while [ "$remaining" -gt 0 ]; do
         connections="$(connection_count)"
-        printf 'preStop drain: %s established external listeners\n' "$connections"
+        printf 'preStop drain: %s established external listeners\n' "$connections" | tee -a /dev/termination-log
         if [ "$connections" -eq 0 ]; then
           exit 0
         fi
