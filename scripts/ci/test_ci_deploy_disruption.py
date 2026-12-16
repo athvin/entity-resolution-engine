@@ -98,6 +98,8 @@ class DisruptionRunner:
                 return Completed("")
             if rest[:2] == ["rollout", "status"]:
                 return Completed("")
+            if rest[0] == "logs":
+                return Completed("")
             if rest[:2] == ["cordon", "node-0"]:
                 self.cordons.append("node-0")
                 return Completed("")

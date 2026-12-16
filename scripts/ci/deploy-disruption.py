@@ -165,11 +165,25 @@ def force_sync(runner, namespace):
     ])
 
 
+def log_terminating(runner, namespace, pods):
+    for pod in pods:
+        metadata = pod.get("metadata", {})
+        if not metadata.get("deletionTimestamp"):
+            continue
+        for container in ("er-web", "er-server"):
+            result = runner([
+                "kubectl", "-n", namespace, "logs", metadata["name"], "-c", container, "--tail=12",
+            ], allow_failure=True)
+            if result.stdout.strip():
+                print(f"{metadata['name']}/{container}: {result.stdout.strip()}", flush=True)
+
+
 def wait_rollout(runner, namespace, colour, previous_uids, sleeper):
     previous = set(previous_uids)
 
     def rolled():
         pods = all_pods(runner, namespace, colour)
+        log_terminating(runner, namespace, pods)
         pdb(runner, namespace, colour)
         current = sorted((pod for pod in pods if is_ready(pod)), key=lambda pod: pod["metadata"]["name"])
         old_remaining = previous & {pod["metadata"]["uid"] for pod in pods}
@@ -331,6 +345,7 @@ def node_drain(runner, sleeper):
 
         def drained():
             pods = all_pods(runner, namespace, colour)
+            log_terminating(runner, namespace, pods)
             pdb(runner, namespace, colour)
             current = sorted((pod for pod in pods if is_ready(pod)), key=lambda pod: pod["metadata"]["name"])
             summaries = pod_summary(current)
