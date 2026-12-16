@@ -178,6 +178,10 @@ class DisruptionTest(unittest.TestCase):
         self.assertEqual(evidence["nodeDrain"]["survivingUid"], "uid-0-1")
         self.assertEqual(evidence["nodeDrain"]["pdb"]["minAvailable"], 1)
         self.assertEqual(evidence["nodeDrain"]["podIdentity"]["roleArn"], self.association["roleArn"])
+    def test_probe_pod_survives_cluster_consolidation(self):
+        probe = (ROOT / "scripts/ci/deploy-probe.sh").read_text()
+        self.assertIn("karpenter.sh/do-not-disrupt: \"true\"", probe)
+
     def test_oidc_session_covers_the_forced_drain_window(self):
         role = (ROOT / "infra/terraform/envs/prod/ci-deploy.tf").read_text()
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()

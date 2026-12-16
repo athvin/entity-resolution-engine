@@ -447,6 +447,10 @@ spec:
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
+      # This Job is the measurement window. Karpenter consolidation removed it
+      # before the forced events (#2102); its bounded lifetime releases the node.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app.kubernetes.io/name: er-deploy-probe
     spec:
