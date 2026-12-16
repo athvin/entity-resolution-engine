@@ -38,7 +38,7 @@ class RollingReplicaContract(unittest.TestCase):
         self.assertEqual(spread, [{
             "maxSkew": 1,
             "topologyKey": "kubernetes.io/hostname",
-            "whenUnsatisfiable": "ScheduleAnyway",
+            "whenUnsatisfiable": "DoNotSchedule",
             "labelSelector": {"matchLabels": spec["selector"]["matchLabels"]},
         }])
         pdbs = [doc for doc in documents if doc.get("kind") == "PodDisruptionBudget"]
