@@ -59,10 +59,13 @@ spec:
         {{- include "er-platform.labels" $ | nindent 8 }}
     spec:
       serviceAccountName: er-api
+      # Two replicas MUST be on different hosts. ScheduleAnyway let both land on
+      # one node, so a node drain evicted both instead of one (#2102). EKS Auto
+      # Mode supplies the second host when this hard spread requires it.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               {{- include "er-platform.selectorLabels" (dict "root" $ "name" "web-api" "color" $color) | nindent 14 }}
