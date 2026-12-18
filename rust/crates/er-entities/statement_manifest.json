@@ -3593,6 +3593,198 @@
       "returns": []
     },
     {
+      "path": "entities/connection_check/create/request.sql",
+      "entity": "connection_check",
+      "operation": "create",
+      "store": "public",
+      "sql": "INSERT INTO public.connection_checks (id, org_id, connection_id)\nVALUES ($1, $2, $3)\n",
+      "params": [
+        {
+          "name": "check_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "connection_id",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
+      "path": "entities/connection_check/read/by_id.sql",
+      "entity": "connection_check",
+      "operation": "read",
+      "store": "public",
+      "sql": "SELECT\n  id,\n  org_id,\n  connection_id,\n  claimed_at,\n  finished_at,\n  ok,\n  detail,\n  created_at,\n  updated_at\nFROM public.connection_checks\nWHERE org_id = $1 AND id = $2\n",
+      "params": [
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "check_id",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "connection_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "claimed_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "ok",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "detail",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/connection_check/update/claim.sql",
+      "entity": "connection_check",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE public.connection_checks\nSET claimed_at = now(), updated_at = now()\nWHERE id = (\n  SELECT c.id FROM public.connection_checks c\n  WHERE c.claimed_at IS NULL\n    AND c.created_at > now() - make_interval(secs => ($1::bigint)::double precision)\n  ORDER BY c.created_at\n  FOR UPDATE OF c SKIP LOCKED\n  LIMIT 1)\nRETURNING\n  id,\n  org_id,\n  connection_id,\n  claimed_at,\n  finished_at,\n  ok,\n  detail,\n  created_at,\n  updated_at\n",
+      "params": [
+        {
+          "name": "fresh_secs",
+          "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "connection_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "claimed_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "ok",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "detail",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
+      "path": "entities/connection_check/update/finish.sql",
+      "entity": "connection_check",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE public.connection_checks\nSET finished_at = now(), ok = $1, detail = $2, updated_at = now()\nWHERE id = $3 AND finished_at IS NULL\n",
+      "params": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "detail",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "check_id",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
+      "path": "entities/connection_check/delete/purge.sql",
+      "entity": "connection_check",
+      "operation": "delete",
+      "store": "public",
+      "sql": "DELETE FROM public.connection_checks\nWHERE id IN (\n  SELECT id FROM public.connection_checks\n  WHERE created_at < now() - make_interval(days => 1)\n  LIMIT $1\n)\n",
+      "params": [
+        {
+          "name": "batch",
+          "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "returns": []
+    },
+    {
       "path": "entities/contact_submission/create/accept.sql",
       "entity": "contact_submission",
       "operation": "create",
@@ -27544,14 +27736,275 @@
       ]
     },
     {
+      "path": "entities/task_instance/update/claim_connector.sql",
+      "entity": "task_instance",
+      "operation": "update",
+      "store": "public",
+      "sql": "UPDATE public.task_instances\nSET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $1,\n    updated_at = now()\nWHERE id = (\n  SELECT t.id FROM public.task_instances t\n  JOIN public.jobs j ON j.id = t.job_id\n  WHERE t.live IS TRUE AND t.kind = 'control' AND t.task_id = $2\n    AND t.state IN ('scheduled', 'up_for_retry')\n    AND (t.not_before IS NULL OR t.not_before <= now())\n    AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))\n  ORDER BY j.priority DESC, j.id, t.seq\n  FOR UPDATE OF t SKIP LOCKED\n  LIMIT 1)\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  job_id,\n  task_id,\n  seq,\n  try_number,\n  live,\n  archived_reason,\n  kind,\n  state,\n  trigger_rule,\n  upstream,\n  teardown,\n  segment,\n  resource_class,\n  next_resource_class,\n  escalated_from,\n  max_tries,\n  launches,\n  max_launches,\n  not_before,\n  input,\n  output,\n  outcome,\n  exit_code,\n  termination_reason,\n  error_class,\n  error_detail,\n  owner_epoch,\n  k8s_job_name,\n  pod_name,\n  pod_uid,\n  node_name,\n  image_digest,\n  snapshot_start,\n  snapshot_end,\n  counters,\n  trace_context,\n  token_hash,\n  scheduled_at,\n  queued_at,\n  started_at,\n  heartbeat_at,\n  finished_at,\n  created_at,\n  updated_at\n",
+      "params": [
+        {
+          "name": "owner_epoch",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "connector_task",
+          "type": "varchar",
+          "nullable": false
+        }
+      ],
+      "returns": [
+        {
+          "name": "id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "org_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "dataset_id",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "job_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "task_id",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "seq",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "try_number",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "live",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "archived_reason",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "trigger_rule",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "upstream",
+          "type": "json",
+          "nullable": false
+        },
+        {
+          "name": "teardown",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "segment",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "resource_class",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "next_resource_class",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "escalated_from",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "max_tries",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "launches",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "max_launches",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "not_before",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "input",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "output",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "outcome",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "exit_code",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "termination_reason",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "error_class",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "error_detail",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "owner_epoch",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "k8s_job_name",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "pod_name",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "pod_uid",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "node_name",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "image_digest",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "snapshot_start",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "snapshot_end",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "counters",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "trace_context",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "token_hash",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "scheduled_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "queued_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "started_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "heartbeat_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp",
+          "nullable": false
+        }
+      ]
+    },
+    {
       "path": "entities/task_instance/update/claim_control.sql",
       "entity": "task_instance",
       "operation": "update",
       "store": "public",
-      "sql": "UPDATE public.task_instances\nSET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $1,\n    updated_at = now()\nWHERE id = (\n  SELECT t.id FROM public.task_instances t\n  JOIN public.jobs j ON j.id = t.job_id\n  WHERE t.live IS TRUE AND t.kind = 'control'\n    AND t.state IN ('scheduled', 'up_for_retry')\n    AND (t.not_before IS NULL OR t.not_before <= now())\n    AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))\n  ORDER BY j.priority DESC, j.id, t.seq\n  FOR UPDATE OF t SKIP LOCKED\n  LIMIT 1)\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  job_id,\n  task_id,\n  seq,\n  try_number,\n  live,\n  archived_reason,\n  kind,\n  state,\n  trigger_rule,\n  upstream,\n  teardown,\n  segment,\n  resource_class,\n  next_resource_class,\n  escalated_from,\n  max_tries,\n  launches,\n  max_launches,\n  not_before,\n  input,\n  output,\n  outcome,\n  exit_code,\n  termination_reason,\n  error_class,\n  error_detail,\n  owner_epoch,\n  k8s_job_name,\n  pod_name,\n  pod_uid,\n  node_name,\n  image_digest,\n  snapshot_start,\n  snapshot_end,\n  counters,\n  trace_context,\n  token_hash,\n  scheduled_at,\n  queued_at,\n  started_at,\n  heartbeat_at,\n  finished_at,\n  created_at,\n  updated_at\n",
+      "sql": "UPDATE public.task_instances\nSET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $1,\n    updated_at = now()\nWHERE id = (\n  SELECT t.id FROM public.task_instances t\n  JOIN public.jobs j ON j.id = t.job_id\n  WHERE t.live IS TRUE AND t.kind = 'control' AND t.task_id <> $2\n    AND t.state IN ('scheduled', 'up_for_retry')\n    AND (t.not_before IS NULL OR t.not_before <= now())\n    AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))\n  ORDER BY j.priority DESC, j.id, t.seq\n  FOR UPDATE OF t SKIP LOCKED\n  LIMIT 1)\nRETURNING\n  id,\n  org_id,\n  dataset_id,\n  job_id,\n  task_id,\n  seq,\n  try_number,\n  live,\n  archived_reason,\n  kind,\n  state,\n  trigger_rule,\n  upstream,\n  teardown,\n  segment,\n  resource_class,\n  next_resource_class,\n  escalated_from,\n  max_tries,\n  launches,\n  max_launches,\n  not_before,\n  input,\n  output,\n  outcome,\n  exit_code,\n  termination_reason,\n  error_class,\n  error_detail,\n  owner_epoch,\n  k8s_job_name,\n  pod_name,\n  pod_uid,\n  node_name,\n  image_digest,\n  snapshot_start,\n  snapshot_end,\n  counters,\n  trace_context,\n  token_hash,\n  scheduled_at,\n  queued_at,\n  started_at,\n  heartbeat_at,\n  finished_at,\n  created_at,\n  updated_at\n",
       "params": [
         {
           "name": "owner_epoch",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "connector_task",
           "type": "varchar",
           "nullable": false
         }

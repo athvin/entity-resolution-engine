@@ -1,0 +1,56 @@
+kind: entity
+version: 1
+name: connection_check
+relation: connection_checks
+description: "One request to test an S3 connection, and what the test found (#1848). Only the connector — the dispatcher, the one process whose AWS identity may assume a customer's role — can run an S3 test, so the API writes this row and waits on it while the connector claims it, runs the test and writes the outcome (also recorded as the connection's health). A request nobody claimed while it was fresh is never run late: the caller has stopped waiting and the next test asks again. Rows are short-lived and purged after a day. Not history."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the API when the test is requested."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant that owns the connection; the API reads the outcome back scoped by it."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The S3 connection to test."
+  - name: claimed_at
+    type: timestamp
+    description: "When the connector took the request; NULL while it waits."
+  - name: finished_at
+    type: timestamp
+    description: "When the connector wrote the outcome; NULL until then."
+  - name: ok
+    type: boolean
+    description: "Whether the test succeeded; NULL until it finished."
+  - name: detail
+    type: varchar
+    description: "What the test found, in words: the connections module's sentence about the outcome, built from status codes, error classes and the refused action, never a credential or a raw provider body."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the test was requested."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V15: the org-scoped read the API waits on.
+  - name: connection_checks_org
+    columns: [org_id, created_at]
+  # The connector's claim: the oldest unclaimed request.
+  - name: connection_checks_waiting
+    columns: [created_at]
+    where: "claimed_at IS NULL"

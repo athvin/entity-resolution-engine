@@ -769,20 +769,21 @@ curl --fail-with-body -X POST "$ER_API_ORIGIN/v1/orgs/$ER_ORG/datasets/$ER_DATAS
       "Principal": { "AWS": "<principal>" },
       "Action": "sts:AssumeRole",
       "Condition": {
-        "StringEquals": { "sts:ExternalId": "<the connection's external_id>" },
-        "ArnLike": { "aws:PrincipalArn": "<principal_arn_like>" }
+        "StringEquals": { "sts:ExternalId": "<the connection's external_id>" }
       }
     }
   ]
 }`}</CodeExample>
           <p>
-            <code>principal</code> is DupeZero&apos;s AWS account, and{" "}
-            <code>principal_arn_like</code> narrows it to the roles of the environment serving your
-            organization. The external ID belongs to one connection, so a role that names another
-            connection&apos;s ID refuses this one, and its test fails with STS&apos;s reason. Give
-            the role only what the connection carries: <code>s3:ListBucket</code> on the bucket (the
-            test lists the prefix), <code>s3:GetObject</code> under the prefix to read deliveries,
-            and <code>s3:GetObject</code>, <code>s3:PutObject</code> and{" "}
+            <code>principal</code> is the one DupeZero role that assumes roles in customer accounts,
+            for the environment serving your organization. It is the only principal the policy
+            needs: no <code>sts:TagSession</code>, and no account root to narrow. (The response also
+            carries <code>principal_arn_like</code>, which is deprecated and always equals{" "}
+            <code>principal</code>.) The external ID belongs to one connection, so a role that names
+            another connection&apos;s ID refuses this one, and its test fails with STS&apos;s
+            reason. Give the role only what the connection carries: <code>s3:ListBucket</code> on
+            the bucket (the test lists the prefix), <code>s3:GetObject</code> under the prefix to
+            read deliveries, and <code>s3:GetObject</code>, <code>s3:PutObject</code> and{" "}
             <code>s3:DeleteObject</code> under it to receive results, which are staged and then
             copied into place. A 503 from the principal route means the deployment is not set up to
             assume a role in your account.

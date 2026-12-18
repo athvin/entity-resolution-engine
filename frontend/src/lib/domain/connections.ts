@@ -106,22 +106,23 @@ export function s3Settings(
 }
 
 /**
- * Who an S3 connection's role must trust (#1662), as er-server serves it at
- * `GET …/connections/aws-principal`: this deployment's AWS account, narrowed
- * to its own roles.
+ * Who an S3 connection's role must trust (#1848), as er-server serves it at
+ * `GET …/connections/aws-principal`: the one role this deployment assumes a
+ * customer's role from.
  */
 export interface AwsPrincipal {
-  /** `Principal.AWS`: `arn:aws:iam::<account>:root`. */
+  /** `Principal.AWS`, e.g. `arn:aws:iam::<account>:role/er-prod-connector-pod`. */
   principal: string;
-  /** The `aws:PrincipalArn` the policy accepts, e.g. `arn:aws:iam::<account>:role/er-prod-*`. */
+  /** Deprecated: always equal to `principal`. */
   principal_arn_like: string;
 }
 
 /**
- * The trust policy an S3 connection's role needs: `sts:AssumeRole` for this
- * deployment's account, only from its own roles and only with this
- * connection's external ID. Pretty-printed, because it is pasted into the
- * IAM console as it stands.
+ * The trust policy an S3 connection's role needs — the standard one for a
+ * third party: `sts:AssumeRole` for this deployment's one connector role, only
+ * with this connection's external ID. Nothing else: no `sts:TagSession`, no
+ * account root. Pretty-printed, because it is pasted into the IAM console as
+ * it stands.
  */
 export function trustPolicy(aws: AwsPrincipal, externalId: string): string {
   return JSON.stringify(
@@ -134,7 +135,6 @@ export function trustPolicy(aws: AwsPrincipal, externalId: string): string {
           Action: "sts:AssumeRole",
           Condition: {
             StringEquals: { "sts:ExternalId": externalId },
-            ArnLike: { "aws:PrincipalArn": aws.principal_arn_like },
           },
         },
       ],

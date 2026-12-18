@@ -19,6 +19,7 @@ pub mod compute_rate;
 pub mod config_job_order;
 pub mod config_version;
 pub mod connection;
+pub mod connection_check;
 pub mod contact_submission;
 pub mod dataset;
 pub mod dataset_binding;

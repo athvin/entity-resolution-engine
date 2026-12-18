@@ -2192,10 +2192,11 @@ RETURNING
         ::er_span::check(&__span, decoded)
     }
 
-    /// The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6).
-    pub async fn claim_control(
+    /// The connector's claim (#1848): claim_control for exactly `connector_task` — the delivery push, the one control task that reaches a customer's account. The connector runs it on its own connection inside the dispatcher process, under the executor's epoch, so finish_control and the retry path treat it as any other control row while a long transfer never holds up the job loop.
+    pub async fn claim_connector(
         client: &impl ::tokio_postgres::GenericClient,
         owner_epoch: &str,
+        connector_task: &str,
     ) -> ::std::result::Result<Vec<super::TaskInstance>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.task_instances
 SET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $1,
@@ -2203,7 +2204,96 @@ SET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $
 WHERE id = (
   SELECT t.id FROM public.task_instances t
   JOIN public.jobs j ON j.id = t.job_id
-  WHERE t.live IS TRUE AND t.kind = 'control'
+  WHERE t.live IS TRUE AND t.kind = 'control' AND t.task_id = $2
+    AND t.state IN ('scheduled', 'up_for_retry')
+    AND (t.not_before IS NULL OR t.not_before <= now())
+    AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))
+  ORDER BY j.priority DESC, j.id, t.seq
+  FOR UPDATE OF t SKIP LOCKED
+  LIMIT 1)
+RETURNING
+  id,
+  org_id,
+  dataset_id,
+  job_id,
+  task_id,
+  seq,
+  try_number,
+  live,
+  archived_reason,
+  kind,
+  state,
+  trigger_rule,
+  upstream,
+  teardown,
+  segment,
+  resource_class,
+  next_resource_class,
+  escalated_from,
+  max_tries,
+  launches,
+  max_launches,
+  not_before,
+  input,
+  output,
+  outcome,
+  exit_code,
+  termination_reason,
+  error_class,
+  error_detail,
+  owner_epoch,
+  k8s_job_name,
+  pod_name,
+  pod_uid,
+  node_name,
+  image_digest,
+  snapshot_start,
+  snapshot_end,
+  counters,
+  trace_context,
+  token_hash,
+  scheduled_at,
+  queued_at,
+  started_at,
+  heartbeat_at,
+  finished_at,
+  created_at,
+  updated_at
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "task_instance",
+            "update",
+            "claim_connector",
+            "task_instances",
+            SQL,
+        );
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&owner_epoch, &connector_task]))
+                .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
+    /// The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6). Every control task except `connector_task`, which the connector inside the dispatcher claims itself (claim_connector) so a long transfer to a customer's bucket never holds up the job loop (#1848).
+    pub async fn claim_control(
+        client: &impl ::tokio_postgres::GenericClient,
+        owner_epoch: &str,
+        connector_task: &str,
+    ) -> ::std::result::Result<Vec<super::TaskInstance>, ::tokio_postgres::Error> {
+        const SQL: &str = "UPDATE public.task_instances
+SET state = 'running', started_at = now(), heartbeat_at = now(), owner_epoch = $1,
+    updated_at = now()
+WHERE id = (
+  SELECT t.id FROM public.task_instances t
+  JOIN public.jobs j ON j.id = t.job_id
+  WHERE t.live IS TRUE AND t.kind = 'control' AND t.task_id <> $2
     AND t.state IN ('scheduled', 'up_for_retry')
     AND (t.not_before IS NULL OR t.not_before <= now())
     AND (j.state = 'running' OR (j.state = 'canceling' AND t.teardown))
@@ -2267,7 +2357,9 @@ RETURNING
             "task_instances",
             SQL,
         );
-        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&owner_epoch])).await;
+        let __result =
+            ::er_span::instrument(&__span, client.query(SQL, &[&owner_epoch, &connector_task]))
+                .await;
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
