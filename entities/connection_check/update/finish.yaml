@@ -7,3 +7,6 @@ params:
   - { name: detail, type: varchar }
   - { name: check_id, type: varchar }
 returns: none
+
+scope: internal
+scope_reason: "Internal connector completion of a request already claimed by this connector."

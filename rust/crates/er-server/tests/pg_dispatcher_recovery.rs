@@ -96,12 +96,16 @@ async fn a_new_dispatcher_recovers_claims_control_tasks_and_notifications() {
         )
         .await
         .unwrap();
-    let claimed = er_entities::task_instance::update::claim_control(&client, "dead-epoch")
-        .await
-        .unwrap()
-        .into_iter()
-        .next()
-        .expect("the provision control task is claimable");
+    let claimed = er_entities::task_instance::update::claim_control(
+        &client,
+        "dead-epoch",
+        er_server::result_delivery::PUSH_TASK,
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .next()
+    .expect("the provision control task is claimable");
     assert_eq!(claimed.state, "running");
 
     drop(second);
@@ -114,13 +118,17 @@ async fn a_new_dispatcher_recovers_claims_control_tasks_and_notifications() {
         .unwrap();
     assert_eq!(recovered.state, "scheduled");
     assert_eq!(
-        er_entities::task_instance::update::claim_control(&client, "new-epoch")
-            .await
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap()
-            .id,
+        er_entities::task_instance::update::claim_control(
+            &client,
+            "new-epoch",
+            er_server::result_delivery::PUSH_TASK,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .id,
         claimed.id,
         "the orphaned in-process task runs under the new dispatcher"
     );

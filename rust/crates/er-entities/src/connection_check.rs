@@ -51,6 +51,23 @@ impl ConnectionCheck {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            connection_id: row.try_get("connection_id")?,
+            claimed_at: row.try_get("claimed_at")?,
+            finished_at: row.try_get("finished_at")?,
+            ok: row.try_get("ok")?,
+            detail: row.try_get("detail")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -149,20 +166,11 @@ WHERE org_id = $1 AND id = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConnectionCheck {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                connection_id: row.get("connection_id"),
-                claimed_at: row.get("claimed_at"),
-                finished_at: row.get("finished_at"),
-                ok: row.get("ok"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConnectionCheck::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -205,20 +213,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ConnectionCheck {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                connection_id: row.get("connection_id"),
-                claimed_at: row.get("claimed_at"),
-                finished_at: row.get("finished_at"),
-                ok: row.get("ok"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ConnectionCheck::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Write a claimed test's outcome. Once only: a finished request keeps its first outcome.

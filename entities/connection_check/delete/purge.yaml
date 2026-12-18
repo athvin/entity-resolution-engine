@@ -5,3 +5,6 @@ description: "Retire test requests older than a day, in bounded batches. A reque
 params:
   - { name: batch, type: bigint }
 returns: none
+
+scope: internal
+scope_reason: "Internal connector maintenance purges expired request rows across all orgs."

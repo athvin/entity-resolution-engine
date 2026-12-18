@@ -605,198 +605,226 @@ impl Executor {
     /// Claim → run → finish, one at a time: these are short Postgres writes,
     /// so there is no capacity argument for concurrency, and running them
     /// serially keeps the failure story simple.
+    ///
+    /// Every control task but the delivery push: that one reaches into a
+    /// customer's account, so the connector claims it on its own connection
+    /// ([`crate::connector`], #1848) and a long transfer never stalls this
+    /// loop.
     async fn control_pass(&mut self) -> Result<bool, tokio_postgres::Error> {
         let mut worked = false;
         loop {
-            let claimed =
-                er_entities::task_instance::update::claim_control(&self.client, &self.epoch)
-                    .await?;
+            let claimed = er_entities::task_instance::update::claim_control(
+                &self.client,
+                &self.epoch,
+                crate::result_delivery::PUSH_TASK,
+            )
+            .await?;
             let Some(row) = claimed.into_iter().next() else {
                 return Ok(worked);
             };
             worked = true;
-            self.run_one_control(&row).await;
+            Box::pin(run_control_row(
+                &mut self.client,
+                &self.epoch,
+                row,
+                &self.cfg.profile,
+                self.cfg.egress,
+                &self.cfg.ai_deployment,
+            ))
+            .await;
         }
     }
 
-    async fn run_one_control(&mut self, row: &TaskInstance) {
-        let Some(kind) = JobKind::parse_row_kind(&self.client, row).await else {
-            let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
-                &row.id,
-                &taskpg::TaskFailure {
-                    terminal_state: "failed",
-                    retryable: false,
-                    escalate: false,
-                    exit_code: None,
-                    termination_reason: Some("config"),
-                    error_class: Some("config"),
-                    error_detail: Some("the job's kind does not parse into the DAG registry"),
-                    k8s_job_name: None,
-                    backoff: taskpg::POD_BACKOFF,
-                },
-            )
-            .await;
-            return;
-        };
-        // The tenant env and params a control body may need: `stage_approved`
-        // reads the published config's approval tag, `create_catalog` reads
-        // the provisioning plan. Reading a YAML file is not opening a lake, so
-        // this does not make a control task a pod task (§3.5 draws that line
-        // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (mut lake_env, drop_root, job) =
-            match pg::get_org_by_id(&self.client, &row.org_id).await {
-                Ok(Some(org)) => {
-                    let pair = pg::lake_env_for_job(&self.client, &org, row.dataset_id.as_deref())
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or((Value::Null, None));
-                    let job = pg::get_job(&self.client, &row.org_id, &row.job_id)
-                        .await
-                        .ok()
-                        .flatten();
-                    (pair.0, pair.1, job)
-                }
-                _ => (Value::Null, None, None),
-            };
-        let current = dags::dag_for(kind);
-        if job.as_ref().is_some_and(|job| {
-            job.structural_fingerprint.as_deref() != Some(current.structural_fingerprint.as_str())
-        }) {
-            let job = job.unwrap();
-            let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
-                &row.id,
-                &taskpg::TaskFailure {
-                    terminal_state: "failed",
-                    retryable: false,
-                    escalate: false,
-                    exit_code: None,
-                    termination_reason: Some("build_skew"),
-                    error_class: Some("internal"),
-                    error_detail: Some(
-                        "the control task's accepted graph is not implemented by this build",
-                    ),
-                    k8s_job_name: None,
-                    backoff: taskpg::CONTROL_BACKOFF,
-                },
-            )
-            .await;
-            let _ = pg::enqueue(
-                &self.client,
-                &job.org_id,
-                job.dataset_id.as_deref(),
-                &job.kind,
-                job.priority,
-                None,
-                Some(&job.params),
-                pg::Provenance::actor(job.created_by.as_deref().unwrap_or("dispatcher")),
-            )
-            .await;
-            return;
+    /// This process's epoch: every row it claims is owned under it. The
+    /// connector claims the delivery push under the same one, so adoption and
+    /// `finish_control` treat that row as any other control row.
+    #[must_use]
+    pub fn epoch(&self) -> &str {
+        &self.epoch
+    }
+}
+
+/// Run one claimed CONTROL row's body and record how it ended: the executor's
+/// control pass for every control task, and the connector for the delivery
+/// push (#1848). `epoch` is the claim's owner, which `finish_control` checks.
+pub(crate) async fn run_control_row(
+    client: &mut Client,
+    epoch: &str,
+    row: TaskInstance,
+    profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+    egress: crate::urlguard::Egress,
+    ai_deployment: &crate::ai_review::Availability,
+) {
+    let row = &row;
+    let Some(kind) = JobKind::parse_row_kind(&*client, row).await else {
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: false,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("config"),
+                error_class: Some("config"),
+                error_detail: Some("the job's kind does not parse into the DAG registry"),
+                k8s_job_name: None,
+                backoff: taskpg::POD_BACKOFF,
+            },
+        )
+        .await;
+        return;
+    };
+    // The tenant env and params a control body may need: `stage_approved`
+    // reads the published config's approval tag, `create_catalog` reads
+    // the provisioning plan. Reading a YAML file is not opening a lake, so
+    // this does not make a control task a pod task (§3.5 draws that line
+    // at the lake, and `control_tasks_no_engine.rs` enforces it).
+    let (mut lake_env, drop_root, job) = match pg::get_org_by_id(&*client, &row.org_id).await {
+        Ok(Some(org)) => {
+            let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or((Value::Null, None));
+            let job = pg::get_job(&*client, &row.org_id, &row.job_id)
+                .await
+                .ok()
+                .flatten();
+            (pair.0, pair.1, job)
         }
-        let ready = match job {
-            Some(job) => crate::source_activation::bind_configuration(
-                &self.client,
-                &job,
-                drop_root.as_deref(),
-                &mut lake_env,
-            )
-            .await
-            .ok()
-            .map(|()| job),
-            None => None,
-        };
-        let Some(job) = ready else {
-            let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
-                &row.id,
-                &taskpg::TaskFailure {
-                    terminal_state: "failed",
-                    retryable: true,
-                    escalate: false,
-                    exit_code: None,
-                    termination_reason: Some("transient_io"),
-                    error_class: Some("transient_io"),
-                    error_detail: Some("the accepted configuration is unavailable"),
-                    k8s_job_name: None,
-                    backoff: taskpg::CONTROL_BACKOFF,
-                },
-            )
-            .await;
-            return;
-        };
-        // The order a control body reads: the same shape a pod's work order
-        // has, built here rather than fetched over HTTP — this half IS the
-        // control plane, so there is nothing to fetch from.
-        let order = er_dag::WorkOrder {
-            org_id: row.org_id.clone(),
-            dataset_id: row.dataset_id.clone(),
-            job_id: row.job_id.clone(),
-            run_id: row.job_id.clone(),
-            task_id: row.task_id.clone(),
-            kind: kind.as_str().to_string(),
-            try_number: row.try_number,
-            resource_class: row.resource_class.clone(),
-            segment: row.segment.clone(),
-            input: row.input.clone().unwrap_or(Value::Null),
-            params: job.params,
-            lake_env,
-            drop_root,
-            models: Value::Null,
-            labels: Value::Null,
-            // A control body never holds the credential; `advance_sf_cursor`
-            // works from the pod's report and its own Postgres client.
-            connection: Value::Null,
-        };
-        let mut ctx = er_dag::ControlCtx {
-            order: &order,
-            client: &self.client,
-        };
-        match dags::run_control_task(
-            kind,
-            &row.task_id,
-            &mut ctx,
-            &self.cfg.profile,
-            self.cfg.egress,
-            &self.cfg.ai_deployment,
+        _ => (Value::Null, None, None),
+    };
+    let current = dags::dag_for(kind);
+    if job.as_ref().is_some_and(|job| {
+        job.structural_fingerprint.as_deref() != Some(current.structural_fingerprint.as_str())
+    }) {
+        let job = job.unwrap();
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: false,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("build_skew"),
+                error_class: Some("internal"),
+                error_detail: Some(
+                    "the control task's accepted graph is not implemented by this build",
+                ),
+                k8s_job_name: None,
+                backoff: taskpg::CONTROL_BACKOFF,
+            },
+        )
+        .await;
+        let _ = pg::enqueue(
+            &*client,
+            &job.org_id,
+            job.dataset_id.as_deref(),
+            &job.kind,
+            job.priority,
+            None,
+            Some(&job.params),
+            pg::Provenance::actor(job.created_by.as_deref().unwrap_or("dispatcher")),
+        )
+        .await;
+        return;
+    }
+    let ready = match job {
+        Some(job) => crate::source_activation::bind_configuration(
+            &*client,
+            &job,
+            drop_root.as_deref(),
+            &mut lake_env,
         )
         .await
-        {
-            Ok(run) => {
-                let _ = er_entities::task_instance::update::finish_control(
-                    &self.client,
-                    run.skipped,
-                    run.outcome,
-                    Some(&run.output),
-                    run.counters.as_ref(),
-                    &row.id,
-                    &self.epoch,
-                )
-                .await;
-            }
-            Err(e) => {
-                // A control body's failure says why, as a pod's does: the
-                // body's message is the row's detail, and the job's when it is
-                // the task that failed it. Without it a refused delivery or a
-                // refused AI review settled as "task 'x' failed".
-                let detail = match &e {
-                    er_dag::TaskError::Failed(err) => Some(
-                        crate::errfmt::chain(err)
-                            .chars()
-                            .take(2000)
-                            .collect::<String>(),
-                    ),
-                    er_dag::TaskError::Skip => None,
-                };
-                let mut failure = taskpg::control_failure(&e);
-                failure.error_detail = detail.as_deref();
-                let _ = taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
-            }
+        .ok()
+        .map(|()| job),
+        None => None,
+    };
+    let Some(job) = ready else {
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: true,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("transient_io"),
+                error_class: Some("transient_io"),
+                error_detail: Some("the accepted configuration is unavailable"),
+                k8s_job_name: None,
+                backoff: taskpg::CONTROL_BACKOFF,
+            },
+        )
+        .await;
+        return;
+    };
+    // The order a control body reads: the same shape a pod's work order
+    // has, built here rather than fetched over HTTP — this half IS the
+    // control plane, so there is nothing to fetch from.
+    let order = er_dag::WorkOrder {
+        org_id: row.org_id.clone(),
+        dataset_id: row.dataset_id.clone(),
+        job_id: row.job_id.clone(),
+        run_id: row.job_id.clone(),
+        task_id: row.task_id.clone(),
+        kind: kind.as_str().to_string(),
+        try_number: row.try_number,
+        resource_class: row.resource_class.clone(),
+        segment: row.segment.clone(),
+        input: row.input.clone().unwrap_or(Value::Null),
+        params: job.params,
+        lake_env,
+        drop_root,
+        models: Value::Null,
+        labels: Value::Null,
+        // A control body never holds the credential; `advance_sf_cursor`
+        // works from the pod's report and its own Postgres client.
+        connection: Value::Null,
+    };
+    let mut ctx = er_dag::ControlCtx {
+        order: &order,
+        client: &*client,
+    };
+    match dags::run_control_task(kind, &row.task_id, &mut ctx, profile, egress, ai_deployment).await
+    {
+        Ok(run) => {
+            let _ = er_entities::task_instance::update::finish_control(
+                &*client,
+                run.skipped,
+                run.outcome,
+                Some(&run.output),
+                run.counters.as_ref(),
+                &row.id,
+                epoch,
+            )
+            .await;
+        }
+        Err(e) => {
+            // A control body's failure says why, as a pod's does: the
+            // body's message is the row's detail, and the job's when it is
+            // the task that failed it. Without it a refused delivery or a
+            // refused AI review settled as "task 'x' failed".
+            let detail = match &e {
+                er_dag::TaskError::Failed(err) => Some(
+                    crate::errfmt::chain(err)
+                        .chars()
+                        .take(2000)
+                        .collect::<String>(),
+                ),
+                er_dag::TaskError::Skip => None,
+            };
+            let mut failure = taskpg::control_failure(&e);
+            failure.error_detail = detail.as_deref();
+            let _ = taskpg::fail_or_retry_task(client, &row.id, &failure).await;
         }
     }
+}
 
+impl Executor {
     // ---- the launcher -------------------------------------------------------
 
     async fn launch_pass(&mut self) -> Result<bool, tokio_postgres::Error> {

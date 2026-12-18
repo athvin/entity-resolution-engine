@@ -53,9 +53,13 @@ fn crash_child() {
                 pg::claim(&client, 1).await.unwrap();
             }
             "control" => {
-                er_entities::task_instance::update::claim_control(&client, "dead-epoch")
-                    .await
-                    .unwrap();
+                er_entities::task_instance::update::claim_control(
+                    &client,
+                    "dead-epoch",
+                    er_server::result_delivery::PUSH_TASK,
+                )
+                .await
+                .unwrap();
             }
             "notify-uncommitted" => notify(&mut client, false).await,
             "notify-committed" => notify(&mut client, true).await,
@@ -200,12 +204,16 @@ async fn sigkill_recovers_jobs_notifications_and_schedules() {
     er_entities::task_instance::update::adopt(&client, "recovery")
         .await
         .unwrap();
-    let control = er_entities::task_instance::update::claim_control(&client, "new-epoch")
-        .await
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
+    let control = er_entities::task_instance::update::claim_control(
+        &client,
+        "new-epoch",
+        er_server::result_delivery::PUSH_TASK,
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .next()
+    .unwrap();
     assert_eq!(control.job_id, control_job.id);
     er_entities::job::update::settle(&client, "succeeded", None, None, &control_job.id)
         .await

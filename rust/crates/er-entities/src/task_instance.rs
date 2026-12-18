@@ -2274,58 +2274,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::TaskInstance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_id: row.get("task_id"),
-                seq: row.get("seq"),
-                try_number: row.get("try_number"),
-                live: row.get("live"),
-                archived_reason: row.get("archived_reason"),
-                kind: row.get("kind"),
-                state: row.get("state"),
-                trigger_rule: row.get("trigger_rule"),
-                upstream: row.get("upstream"),
-                teardown: row.get("teardown"),
-                segment: row.get("segment"),
-                resource_class: row.get("resource_class"),
-                next_resource_class: row.get("next_resource_class"),
-                escalated_from: row.get("escalated_from"),
-                max_tries: row.get("max_tries"),
-                launches: row.get("launches"),
-                max_launches: row.get("max_launches"),
-                not_before: row.get("not_before"),
-                input: row.get("input"),
-                output: row.get("output"),
-                outcome: row.get("outcome"),
-                exit_code: row.get("exit_code"),
-                termination_reason: row.get("termination_reason"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                owner_epoch: row.get("owner_epoch"),
-                k8s_job_name: row.get("k8s_job_name"),
-                pod_name: row.get("pod_name"),
-                pod_uid: row.get("pod_uid"),
-                node_name: row.get("node_name"),
-                image_digest: row.get("image_digest"),
-                snapshot_start: row.get("snapshot_start"),
-                snapshot_end: row.get("snapshot_end"),
-                counters: row.get("counters"),
-                trace_context: row.get("trace_context"),
-                token_hash: row.get("token_hash"),
-                scheduled_at: row.get("scheduled_at"),
-                queued_at: row.get("queued_at"),
-                started_at: row.get("started_at"),
-                heartbeat_at: row.get("heartbeat_at"),
-                finished_at: row.get("finished_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::TaskInstance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The control-task claim: claim_launch without the org-slot and cap predicates (a control task holds no org slot and never leaves the dispatcher), committed before the body runs so a crash mid-body is recoverable (§3.6). Every control task except `connector_task`, which the connector inside the dispatcher claims itself (claim_connector) so a long transfer to a customer's bucket never holds up the job loop (#1848).
