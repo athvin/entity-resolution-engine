@@ -28,8 +28,60 @@ async fn session(router: &Router, method: &str, token: &str) -> (StatusCode, Val
     (status, value)
 }
 
+async fn operator_mints_only_short_lived_viewer_sessions_for_the_deploy_canary() {
+    let Some(db) = common::fresh_db("deploy_probe_session").await else {
+        return;
+    };
+    let client = pg::connect(db.dsn()).await.unwrap();
+    common::migrate_web_schema(&client).await;
+    let router = app(AppState::with_pg("test-operator".into(), db.dsn().into()));
+    let issue = |credential: &str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/internal/web/deploy-probe/session")
+            .header("authorization", format!("Bearer {credential}"))
+            .body(Body::empty())
+            .unwrap();
+        router.clone().oneshot(request)
+    };
+    assert_eq!(
+        issue("wrong").await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = issue("test-operator").await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = to_bytes(response.into_body(), 8192).await.unwrap();
+    let issued: Value = serde_json::from_slice(&body).unwrap();
+    let token = issued["session_token"].as_str().unwrap();
+    let (status, identity) = session(&router, "GET", token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(identity["user"]["isSuperAdmin"], false);
+    assert_eq!(
+        identity["memberships"],
+        json!([{"org":"deploy-canary","role":"viewer"}])
+    );
+    let row = client
+        .query_one(
+            "SELECT absolute_expiry,expires_at > clock_timestamp() + interval '11 hours' FROM erweb.sessions WHERE id=$1",
+            &[&issued["session_id"].as_str().unwrap()],
+        )
+        .await
+        .unwrap();
+    assert!(row.get::<_, bool>(0));
+    assert!(row.get::<_, bool>(1));
+    assert_eq!(
+        session(&router, "DELETE", token).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        session(&router, "GET", token).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 #[tokio::test]
 async fn existing_browser_sessions_keep_their_identity_and_expiry_rules() {
+    operator_mints_only_short_lived_viewer_sessions_for_the_deploy_canary().await;
     let Some(db) = common::fresh_db("web_session").await else {
         return;
     };

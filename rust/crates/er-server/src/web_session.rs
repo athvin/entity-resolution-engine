@@ -3,17 +3,20 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, routing::get, routing::post};
 use deadpool::managed::{Manager, Metrics, Object, Pool, RecycleResult};
-use er_entities::erweb::{org_members, orgs_registry, sessions};
+use er_entities::erweb::{org_members, orgs_registry, sessions, users};
+use er_ids::{IdFactory, UlidFactory};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio_postgres::{Client, Transaction};
 
-use crate::{AppState, Role, pg};
+use crate::{AppState, Principal, Role, pg};
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/internal/web/session", get(context).delete(logout))
+    Router::new()
+        .route("/internal/web/session", get(context).delete(logout))
+        .route("/internal/web/deploy-probe/session", post(deploy_probe))
 }
 
 pub(super) struct Refusal(pub StatusCode, pub &'static str, pub String);
@@ -237,6 +240,52 @@ impl BrowserIdentity {
             "impersonating": impersonating
         })
     }
+}
+
+async fn deploy_probe(
+    State(state): State<AppState>,
+    principal: Principal,
+) -> Result<impl IntoResponse, Refusal> {
+    if principal.role != Role::Operator {
+        return Err(Refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "the deploy probe session requires the operator credential".into(),
+        ));
+    }
+    const ORG: &str = "deploy-canary";
+    const EMAIL: &str = "deploy-probe@canary.invalid";
+    let mut client = store(&state).await?;
+    let tx = client.transaction().await.map_err(database_error)?;
+    let existing = users::read::id_by_email(&tx, EMAIL)
+        .await
+        .map_err(database_error)?;
+    let user = if let Some(row) = existing.first() {
+        row.id.clone()
+    } else {
+        let id = UlidFactory.new_id().to_ascii_lowercase();
+        users::create::invited(&tx, &id, EMAIL, "Deploy probe", None)
+            .await
+            .map_err(database_error)?;
+        id
+    };
+    org_members::create::founder_admin(&tx, &user, ORG, EMAIL)
+        .await
+        .map_err(database_error)?;
+    org_members::update::set_role(&tx, "viewer", ORG, &user)
+        .await
+        .map_err(database_error)?;
+    let session = UlidFactory.new_id().to_ascii_lowercase();
+    let token = pg::random_token(32);
+    sessions::create::login(&tx, &session, &user, &pg::hash_secret(&token), true)
+        .await
+        .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"session_token":token,"session_id":session,"user_id":user})),
+    ))
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<StatusCode, Refusal> {

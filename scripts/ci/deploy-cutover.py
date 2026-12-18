@@ -224,7 +224,7 @@ class Cutover:
             if self.group:
                 self.upgrade(self.live, overlap=True)
                 self.wait_for_colours(old_ips, new_ips)
-            self.probe_mark('flip')
+            self.probe_mark(self.env.get('PROBE_FLIP_MARK', 'flip'))
             self.upgrade(self.target)
             if self.selected_color() != self.target:
                 raise RuntimeError('Service did not select the replacement colour')
