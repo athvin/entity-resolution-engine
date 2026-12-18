@@ -36,8 +36,8 @@ class DeployCanaryContract(unittest.TestCase):
         self.assertIn("issues: read", prod)
         self.assertIn('DEPLOY_PROBE_SOFT: "1"', prod)
         self.assertIn('CANARY_MODE: "auto"', prod)
-        self.assertIn('PROBE_KEY_ROLE: "viewer"', prod)
-        self.assertIn('RUNS: "off"', prod)
+        self.assertIn("PROBE_KEY_ROLE: ${{ inputs.exercise_flipback && 'admin' || 'viewer' }}", prod)
+        self.assertIn("RUNS: ${{ inputs.exercise_flipback && 'on' || 'off' }}", prod)
         self.assertIn('WEB_URL: "https://dupezero.com"', prod)
         self.assertIn('API_URL: "https://api.dupezero.com"', prod)
         self.assertIn("Start the deploy probe", prod)
@@ -101,7 +101,11 @@ esac
             self.assertEqual(setup_env["PROBE_KEY_ROLE"], "viewer")
             self.assertEqual(probe_env["WEB_URL"], "https://dupezero.com")
             self.assertEqual(probe_env["API_URL"], "https://api.dupezero.com")
+            self.assertEqual(probe_env["INTERNAL_API_URL"], "http://er-api:8000")
             self.assertEqual(probe_env["CUSTOMER_API_URL"], "https://api.dupezero.com")
+            self.assertEqual(setup_env["ASSISTANT_STREAM"], "off")
+            self.assertEqual(probe_env["ASSISTANT_STREAM"], "off")
+            self.assertEqual(probe_env["EXPECT_FLIPBACK"], "0")
             self.assertNotIn("OPERATOR_TOKEN", probe_env)
 
     def test_control_plane_mutation_manifest_is_logged_before_cutover(self):

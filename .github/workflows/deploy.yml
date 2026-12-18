@@ -105,6 +105,10 @@ on:
         description: Exercise a forced ExternalSecret rotation and one-pod node drain with the probe
         type: boolean
         default: false
+      exercise_flipback:
+        description: Prove old → candidate → old → candidate with export, run and assistant streams before retirement
+        type: boolean
+        default: false
 
 concurrency:
   # A merge landing while a deploy is in flight waits its turn.
@@ -451,9 +455,11 @@ jobs:
       PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
       DEPLOY_PROBE_SOFT: "1"
       CANARY_MODE: "auto"
-      PROBE_KEY_ROLE: "viewer"
-      RUNS: "off"
-      MAX_SECONDS: ${{ inputs.exercise_disruptions && '10800' || '5400' }}
+      PROBE_KEY_ROLE: ${{ inputs.exercise_flipback && 'admin' || 'viewer' }}
+      RUNS: ${{ inputs.exercise_flipback && 'on' || 'off' }}
+      ASSISTANT_STREAM: ${{ inputs.exercise_flipback && 'on' || 'off' }}
+      EXPECT_FLIPBACK: ${{ inputs.exercise_flipback && '1' || '0' }}
+      MAX_SECONDS: ${{ (inputs.exercise_disruptions || inputs.exercise_flipback) && '10800' || '5400' }}
       CHECK_CUSTOMER_API: "1"
       WEB_URL: "https://dupezero.com"
       API_URL: "https://api.dupezero.com"
@@ -615,6 +621,38 @@ jobs:
         run: |
           bash scripts/ci/deploy-probe.sh mark cutover
           bash scripts/ci/deploy-cutover.sh
+
+      - name: Exercise a production flip-back
+        # Before retirement and destructive schema cleanup: return to the old
+        # release, verify it, then restore this release for the normal finish.
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_flipback
+        env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          TARGET: ${{ steps.colour.outputs.target }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
+          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_WORKSPACE_ASSETS: ${{ steps.colour.outputs.live_workspace_assets }}
+          NEW_API: ${{ steps.digests.outputs.er_api }}
+          NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
+          TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
+          FS: ${{ steps.env.outputs.fs }}
+          AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
+          LIVE_CUSTOMER: "true"
+          LIVE_BROWSER: "true"
+          FLIPBACK_EVIDENCE: ${{ runner.temp }}/deploy-flipback-evidence.json
+        run: python3 scripts/ci/deploy-flipback.py
+
+      - name: Retain the flip-back evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.exercise_flipback
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-flipback-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy-flipback-evidence.json
+          if-no-files-found: ignore
 
       - name: Run tenant migrations with the active dispatcher
         # Also covers first install. On upgrades this is after the selector and

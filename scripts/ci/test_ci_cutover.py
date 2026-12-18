@@ -201,6 +201,14 @@ class CutoverTests(unittest.TestCase):
             gate.execute()
         self.assertEqual(events, [('mark', 'flip'), ('upgrade', 'green')])
 
+    def test_a_drill_can_name_the_forward_mark_without_changing_cutover_order(self):
+        gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1', PROBE_FLIP_MARK='flip-restored'), []
+        with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \
+             patch.object(gate, 'upgrade', side_effect=lambda c, overlap=False: events.append(('upgrade', c))), \
+             patch.object(gate, 'selected_color', return_value='green'):
+            gate.execute()
+        self.assertEqual(events, [('mark', 'flip-restored'), ('upgrade', 'green')])
+
     def test_a_restored_colour_is_marked_as_a_flip_back(self):
         gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1'), []
         with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \

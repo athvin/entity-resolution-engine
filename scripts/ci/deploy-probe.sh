@@ -39,10 +39,11 @@
 # acceptance loop never crossed a flip). A pod beside the app reaches the same
 # ClusterIPs the ingress does.
 #
-# TWO CONTAINERS, TWO CREDENTIALS. The init container `setup` is the only place
+# TWO CONTAINERS, SCOPED CREDENTIALS. The init container `setup` is the only place
 # the operator token is mounted: it ensures the canary org (`deploy-canary`), seeds
 # it through the tenant-public API, and mints the probe key into an emptyDir.
-# The `probe` container holds only that key. Admin keys revoke themselves;
+# The `probe` container holds only that key and, for the flip-back drill, an
+# absolute-expiry viewer session for the assistant. Admin keys revoke themselves;
 # `stop` revokes a viewer key through the current web pod's operator credential.
 # No ServiceAccount token is mounted in either.
 #
@@ -55,6 +56,9 @@
 #   BULK_ROWS        synthetic rows behind the slow export (default 100000;
 #                    seeded once per namespace, 0 disables the stream check)
 #   RUNS             on|off — back-to-back runs during the window (default on)
+#   ASSISTANT_STREAM on|off — arm a real assistant SSE response at each flip
+#   EXPECT_FLIPBACK  1 = require export, run and assistant across flip-back,
+#                    plus flip-restored, rather than accepting a forward-only proof
 #   PROBE_KEY_ROLE   admin|viewer — probe credential (default admin; prod viewer)
 #   WEB_URL/API_URL  public probe edges; setup always uses the internal API
 #   CUSTOMER_API_URL customer edge (default internal Service)
@@ -105,7 +109,8 @@ publish_verdict() {
 
 job_name() { printf 'er-deploy-probe-%s' "$1"; }
 pod_of() {
-	kubectl -n "$NS" get pods -l "job-name=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+	kubectl -n "$NS" get pods -l "job-name=$1" --sort-by=.metadata.creationTimestamp \
+		-o jsonpath='{.items[-1:].metadata.name}' 2>/dev/null || true
 }
 
 probe_id() {
@@ -248,8 +253,6 @@ stop() {
 	[ -n "$id" ] || die "stop needs PROBE_ID (or DEPLOY_PROBE_ID from launch)"
 	local job pod
 	job="$(job_name "$id")"
-	pod="$(pod_of "$job")"
-	[ -n "$pod" ] || die "no pod for $job"
 
 	# The retire scales the old colour to 0, and its pod lives on for its
 	# grace period. Stop now and the probe drains the slow download at full
@@ -257,12 +260,18 @@ stop() {
 	# So wait for the pod to be gone, then a little longer.
 	[ -z "${RETIRED_COLOUR:-}" ] || settle "$RETIRED_COLOUR"
 
+	# The old name may have disappeared with the retired node (#1868). Resolve
+	# the current pod only after the wait; a missing observation fails closed.
+	pod="$(pod_of "$job")"
+	[ -n "$pod" ] || die "no pod for $job after the retirement wait; the observation window cannot be collected"
 	kubectl -n "$NS" exec "$pod" -c probe -- touch /work/stop || die "could not signal $pod"
 	printf 'deploy-probe: stop sent to %s; waiting for the drain\n' "$pod"
 
 	local waited=0 timeout="${STOP_TIMEOUT:-2400}" phase
 	while :; do
-		phase="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+		if ! phase="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)"; then
+			die "probe pod $pod disappeared during the drain; its verdict is unavailable"
+		fi
 		case "$phase" in Succeeded | Failed) break ;; esac
 		[ "$waited" -lt "$timeout" ] || die "probe still draining after ${timeout}s"
 		sleep 10
@@ -381,6 +390,27 @@ mark() {
 	local pod line
 	pod="$(pod_of "$(job_name "$id")")"
 	[ -n "$pod" ] || die "no probe pod for $id"
+	if [ "${ASSISTANT_STREAM:-off}" = on ]; then
+		case "$name" in
+		flip | flip-back | flip-restored)
+			# Arm first, then wait for the open SSE response before recording the
+			# selector's flip mark. The response therefore predates the flip.
+			local arm_index waited=0
+			# shellcheck disable=SC2016 # node, not the shell, expands this
+			arm_index="$(kubectl -n "$NS" exec "$pod" -c probe -- node -e '
+				const fs = require("fs");
+				const file = "/work/marks";
+				const count = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).length : 0;
+				fs.appendFileSync(file, `${new Date().toISOString()} assistant-arm\n`);
+				process.stdout.write(String(count + 1));')" || die "could not arm the assistant for $name"
+			while ! kubectl -n "$NS" exec "$pod" -c probe -- test -f "/work/assistant-ready-$arm_index" >/dev/null 2>&1; do
+				[ "$waited" -lt "${ASSISTANT_OPEN_TIMEOUT:-45}" ] || die "assistant did not open for $name"
+				sleep 1
+				waited=$((waited + 1))
+			done
+			;;
+		esac
+	fi
 	# Stamped by the POD's clock, to the millisecond: the clock every failure's
 	# time comes from, so a failure a second either side of the mark lands in
 	# the right phase whatever the runner's clock says.
@@ -488,6 +518,7 @@ ${efs_volume}
             - { name: WORK_DIR, value: "/work" }
             - { name: CANARY_MODE, value: "$mode" }
             - { name: PROBE_KEY_ROLE, value: "${PROBE_KEY_ROLE:-admin}" }
+            - { name: ASSISTANT_STREAM, value: "${ASSISTANT_STREAM:-off}" }
             - { name: CANARY_BYO_ROOT, value: "/srv/er" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
@@ -508,12 +539,15 @@ ${efs_mount}
           env:
             - { name: WEB_URL, value: "${WEB_URL:-http://er-web:3000}" }
             - { name: API_URL, value: "${API_URL:-http://er-api:8000}" }
+            - { name: INTERNAL_API_URL, value: "http://er-api:8000" }
             - { name: CUSTOMER_API_URL, value: "${CUSTOMER_API_URL:-http://er-customer-api:8001}" }
             - { name: WORK_DIR, value: "/work" }
             - { name: CHECK_CUSTOMER_API, value: "${CHECK_CUSTOMER_API:-0}" }
             - { name: MAX_SECONDS, value: "${MAX_SECONDS:-5400}" }
             - { name: STREAM_SECONDS, value: "${STREAM_SECONDS:-1200}" }
             - { name: RUNS, value: "${RUNS:-on}" }
+            - { name: ASSISTANT_STREAM, value: "${ASSISTANT_STREAM:-off}" }
+            - { name: EXPECT_FLIPBACK, value: "${EXPECT_FLIPBACK:-0}" }
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: "1", memory: 256Mi }
