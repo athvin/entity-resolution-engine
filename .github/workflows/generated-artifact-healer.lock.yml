@@ -605,7 +605,7 @@ jobs:
         run: "for i in 1 2 3; do\n  # See rust.yml for the full reasoning: a partial `apt-get update` that\n  # reaches only packages.microsoft.com exits 0, leaves mold out of the\n  # index, and every retry then Hit:1 the same cache. Clearing the lists\n  # makes the retry able to recover; Error-Mode=any makes an unreachable\n  # mirror a failure rather than a warning, so the `&&` actually guards.\n  sudo rm -rf /var/lib/apt/lists/*\n  if timeout 120 sudo apt-get update -o APT::Update::Error-Mode=any \\\n     && timeout 120 sudo apt-get install -y mold; then\n    exit 0\n  fi\n  echo \"mold install attempt $i failed or timed out; retrying\"\n  sleep 5\ndone\nexit 1\n"
         timeout-minutes: 13
       - name: Assume the sccache read role
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-region: us-east-2
           role-to-assume: arn:aws:iam::797781631727:role/er-ci-sccache-read
