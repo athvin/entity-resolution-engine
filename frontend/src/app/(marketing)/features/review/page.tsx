@@ -15,9 +15,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/features/review",
-  title: "Review",
+  title: "Review and Merge Duplicate Records",
   description:
-    "Review uncertain matches with the evidence in front of you, or let AI decide the ones it is sure about, within a policy you set. Every decision holds on later runs and can be undone.",
+    "Review uncertain duplicates with the evidence in front of you, or let AI decide the ones it is sure about, within limits you set. Every decision holds on later runs.",
 });
 
 export default function ReviewPage() {

@@ -522,6 +522,18 @@ html:has(.marketing-story) {
   line-height: 1.7;
   margin-top: 18px;
 }
+/* A link inside a sentence, on any marketing page. */
+.article-link {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.article-link:hover {
+  text-decoration-thickness: 2px;
+}
+.story-close-salesforce {
+  margin-top: 72px;
+}
 .story-close [data-testid="marketing-faq"] {
   border-top: 0;
 }

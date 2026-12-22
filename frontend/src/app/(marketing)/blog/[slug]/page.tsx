@@ -4,16 +4,16 @@ import { notFound } from "next/navigation";
 import { BLOG_BASE, POSTS } from "@/components/marketing/pages/blog-content";
 import {
   Actions,
-  Bullets,
   CtaBand,
   DEMO,
   Page,
   PageIntro,
   pageMetadata,
-  Section,
 } from "@/components/marketing/pages/page-kit";
+import { ArticleBody } from "@/components/marketing/pages/article-body";
 import { formatPostDate } from "@/components/marketing/pages/post-date";
 import { JsonLd, ORGANIZATION_ID, SHARE_IMAGE } from "@/components/marketing/seo";
+import { ResolutionFigure } from "@/components/marketing/scene/resolution-figure";
 import { canonicalUrl } from "@/lib/site/routes";
 
 export const dynamic = "force-static";
@@ -29,8 +29,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   if (!post) return {};
   return pageMetadata({
     path: `${BLOG_BASE}/${post.slug}`,
-    title: post.title,
-    description: post.summary,
+    title: post.seoTitle ?? post.title,
+    description: post.metaDescription ?? post.summary,
   });
 }
 
@@ -59,17 +59,8 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
         title={post.title}
         lead={post.summary}
       />
-      {post.sections.map((part) => (
-        <Section
-          key={part.heading}
-          title={part.heading}
-          intro={part.paragraphs.map((p) => (
-            <p key={p}>{p}</p>
-          ))}
-        >
-          {part.points && <Bullets items={part.points} />}
-        </Section>
-      ))}
+      {post.scene && <ResolutionFigure id="post-scene" scene={post.scene} />}
+      <ArticleBody sections={post.sections} />
       {post.cta && <Actions primary={post.cta} />}
       <CtaBand
         title="Talk to us about your duplicates."

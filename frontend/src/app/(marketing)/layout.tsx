@@ -4,7 +4,7 @@ import "@/components/marketing/story.css";
 import { SiteAnalytics } from "@/components/marketing/site-analytics";
 import { MarketingFooter } from "@/components/marketing/marketing-footer";
 import { MarketingHeader } from "@/components/marketing/marketing-header";
-import { CANONICAL_ORIGIN } from "@/lib/site/routes";
+import { CANONICAL_ORIGIN, GOOGLE_SITE_VERIFICATION } from "@/lib/site/routes";
 
 /**
  * The public marketing surface.
@@ -32,6 +32,7 @@ export const metadata: Metadata = {
     url: "/",
   },
   twitter: { card: "summary_large_image" },
+  ...(GOOGLE_SITE_VERIFICATION ? { verification: { google: GOOGLE_SITE_VERIFICATION } } : {}),
 };
 
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {

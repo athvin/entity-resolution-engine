@@ -21,9 +21,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/features/matching",
-  title: "Matching",
+  title: "Duplicate Record Matching You Can Explain",
   description:
-    "How DupeZero turns rows into one record per person or company: map a source by hand or with AI's analysis, checked against the dataset's grain, then value cleanup, configurable comparisons, hard rules, and a model trained on your data.",
+    "Match duplicate people and companies with rules you can read: value cleanup, exact and fuzzy comparisons, hard rules, and weights learned from your own data.",
 });
 
 /**
@@ -253,6 +253,16 @@ export default function MatchingPage() {
       >
         <TryAPair />
       </Section>
+
+      <div className="page-salesforce">
+        <Note title="Working in Salesforce?">
+          The same rules find duplicate Leads, Contacts and Accounts in your org. See{" "}
+          <Link href="/solutions/roles/salesforce-admins" className="article-link">
+            Salesforce duplicate management
+          </Link>{" "}
+          with DupeZero.
+        </Note>
+      </div>
 
       <CtaBand
         title="Try your rules on your records."

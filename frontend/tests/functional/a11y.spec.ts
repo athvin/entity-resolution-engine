@@ -226,6 +226,22 @@ const SCREENS: {
     },
   },
   {
+    name: "blog-comparison",
+    path: "/blog/best-salesforce-duplicate-management-tools",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    },
+  },
+  {
+    name: "solution-salesforce",
+    path: "/solutions/roles/salesforce-admins",
+    anonymous: true,
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    },
+  },
+  {
     name: "about",
     path: "/about",
     anonymous: true,

@@ -16,9 +16,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/integrations",
-  title: "Integrations",
+  title: "Salesforce, API and CSV Integrations",
   description:
-    "How records get into DupeZero and how clean records get out: the Salesforce AppExchange app, API connections and CSV in; Salesforce writeback, CSV and signed webhooks out.",
+    "Connect Salesforce with the AppExchange app, other systems by API, or upload CSV files. Clean records go back to Salesforce, or out by CSV and signed webhook.",
 });
 
 /** The round trip's beats, in the words the sections below use. */
@@ -113,7 +113,7 @@ export default function IntegrationsPage() {
           items={[
             {
               title: "Back into Salesforce",
-              body: "Once records are resolved, DupeZero writes them back into your Salesforce org: merges, updates and Lead conversions, each previewed, approved, and recorded in a journal that can undo it.",
+              body: "Once records are resolved, DupeZero writes them back into your Salesforce org: merges, updates and Lead conversions, each previewed, approved and recorded in a journal. Merges and updates can be undone; a Lead conversion is final.",
             },
             {
               title: "CSV download",

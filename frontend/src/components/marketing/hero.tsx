@@ -24,7 +24,7 @@ export function Hero() {
           <h1>
             {HERO.headline.split("\n").map((line, i) => (
               <span key={line} className={i === 1 ? "story-muted" : ""}>
-                <HeadlineLine line={line} />
+                <HeadlineLine line={line} />{" "}
               </span>
             ))}
           </h1>

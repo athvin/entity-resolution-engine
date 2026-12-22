@@ -30,9 +30,9 @@ const LEAD =
  */
 export const metadata = pageMetadata({
   path: "/product",
-  title: "Product",
+  title: "Entity Resolution Platform for Customer Data",
   description:
-    "What DupeZero does and how it works, step by step: connect your systems, resolve the duplicates, review the close calls, and send clean records where they are needed.",
+    "How DupeZero works, step by step: connect Salesforce and your other systems, resolve duplicate records, review the close calls, and keep one golden record.",
 });
 
 /** The seven steps, as the workflow scene's beats: the copy the page has always had. */

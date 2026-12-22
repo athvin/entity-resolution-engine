@@ -1,7 +1,10 @@
+import Link from "next/link";
+
 import {
   Bullets,
   CtaBand,
   DEMO,
+  Note,
   Page,
   PageIntro,
   pageMetadata,
@@ -17,9 +20,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/features/golden-records",
-  title: "Golden records",
+  title: "Golden Records From Duplicate Customer Data",
   description:
-    "One record per person or company, built by field rules you choose or accept from a suggestion based on your data's quality, traceable to every source record behind it, written back into Salesforce and exported anywhere else.",
+    "Build one golden record per person or company with field rules you choose, trace every value to its source, and write it back to Salesforce or export it.",
 });
 
 export default function GoldenRecordsPage() {
@@ -115,6 +118,16 @@ export default function GoldenRecordsPage() {
       >
         <WayBack />
       </Section>
+
+      <div className="page-salesforce">
+        <Note title="Working in Salesforce?">
+          Turn several Leads, Contacts or Accounts into one record. See how to{" "}
+          <Link href="/solutions/roles/salesforce-admins" className="article-link">
+            resolve duplicate Salesforce records
+          </Link>{" "}
+          from first match to approved merge.
+        </Note>
+      </div>
 
       <CtaBand
         title="See your golden records."

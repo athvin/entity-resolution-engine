@@ -3,7 +3,7 @@
  * breadcrumbs and JSON-LD. Structured data must repeat what the page shows and
  * never claim ratings, reviews or prices the page does not display.
  */
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { Metadata } from "next";
 import { describe, expect, it, vi } from "vitest";
 
@@ -34,6 +34,10 @@ import SolutionsPage, { metadata as solutionsMeta } from "@/app/(marketing)/solu
 import NotFound from "@/app/not-found";
 import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
+import { SALESFORCE_POSTS } from "@/components/marketing/pages/blog-salesforce";
+import { POSTS } from "@/components/marketing/pages/blog-content";
+import { ARTICLES } from "@/components/marketing/pages/resources-content";
+import { ROLES } from "@/components/marketing/pages/solutions-content";
 import { breadcrumbTrail, SHARE_IMAGE } from "@/components/marketing/seo";
 import { PRICING_CONFIG } from "@/lib/pricing/config";
 import { CANONICAL_ORIGIN, MARKETING_PATHS, MARKETING_UNLISTED_PATHS } from "@/lib/site/routes";
@@ -145,6 +149,46 @@ describe("per-page metadata", () => {
       expect(JSON.stringify(og), path).toContain(SHARE_IMAGE.url);
       expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.url);
       expect(JSON.stringify(m.twitter), path).toContain(SHARE_IMAGE.alt);
+    }
+  });
+});
+
+describe("search copy", () => {
+  const SECTIONS = [...POSTS, ...ARTICLES, ...ROLES.map((r) => ({ sections: r.detail ?? [] }))];
+  const copy = JSON.stringify(SECTIONS);
+
+  it("keeps the Salesforce posts' titles and descriptions whole in a search result", () => {
+    for (const post of SALESFORCE_POSTS) {
+      expect((post.seoTitle ?? post.title).length, post.slug).toBeLessThanOrEqual(60);
+      expect(post.metaDescription?.length, post.slug).toBeGreaterThan(110);
+      expect(post.metaDescription?.length, post.slug).toBeLessThanOrEqual(165);
+    }
+  });
+
+  it("links articles only to pages that exist, and to other sites over https", () => {
+    const hrefs = [...copy.matchAll(/\]\(([^)\s]+)\)/g)].map(([, href]) => href ?? "");
+    expect(hrefs.length).toBeGreaterThan(20);
+    for (const href of hrefs) {
+      if (href.startsWith("/")) expect(MARKETING_PATHS, href).toContain(href);
+      else expect(href).toMatch(/^https:\/\//);
+    }
+  });
+
+  it("sends every Salesforce post to the Salesforce page, in its text", () => {
+    for (const post of SALESFORCE_POSTS)
+      expect(JSON.stringify(post.sections), post.slug).toContain(
+        "](/solutions/roles/salesforce-admins)",
+      );
+  });
+
+  it("renders links and tables, never the markup behind them", async () => {
+    for (const { slug, sections } of SALESFORCE_POSTS) {
+      const { unmount } = render(await BlogPostPage({ params: Promise.resolve({ slug }) }));
+      expect(document.body.textContent, slug).not.toMatch(/\]\(/);
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      const tables = sections.filter((part) => part.table).length;
+      expect(screen.queryAllByRole("table"), slug).toHaveLength(tables);
+      unmount();
     }
   });
 });

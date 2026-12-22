@@ -1,3 +1,4 @@
+import { COMPANY_DESCRIPTION } from "@/components/marketing/content";
 import { CONTACT_PATH, INFO_EMAIL, SUPPORT_CONTACT_PATH, SUPPORT_EMAIL } from "@/lib/site/contacts";
 import { CANONICAL_ORIGIN, canonicalUrl } from "@/lib/site/routes";
 
@@ -46,6 +47,7 @@ const STRUCTURED_DATA = {
       "@id": `${CANONICAL_ORIGIN}/#organization`,
       name: "DupeZero",
       url: CANONICAL_ORIGIN,
+      description: COMPANY_DESCRIPTION,
       logo: canonicalUrl("/brand/dupezero-logo-on-light.svg"),
       contactPoint: [
         {

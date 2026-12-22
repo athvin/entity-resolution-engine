@@ -488,14 +488,15 @@ describe("the blog", () => {
     expect(blogMeta.alternates?.canonical).toBe("/blog");
     cleanup();
 
-    for (const { slug } of blogParams()) {
+    for (const { slug, date } of POSTS) {
+      expect(blogParams()).toContainEqual({ slug });
       expect(MARKETING_PATHS).toContain(`/blog/${slug}`);
       const params = Promise.resolve({ slug });
       const meta = await postMeta({ params });
       expect(meta.robots).toBeUndefined();
       const { unmount } = render(await BlogPostPage({ params }));
       expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-      expect(document.body).toHaveTextContent("20 November 2026");
+      expect(document.body).toHaveTextContent(formatPostDate(date));
       expect(document.body).not.toHaveTextContent("TODO");
       unmount();
     }
