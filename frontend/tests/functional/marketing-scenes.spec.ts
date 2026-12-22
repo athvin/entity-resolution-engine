@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
 import { framesSettled, nextControlKey } from "./helpers";
@@ -1680,32 +1680,68 @@ test.describe("the home audit", () => {
     }, progress);
 
   /**
-   * Press a step on the rail and wait for the film to arrive and rest. The
-   * page scrolls there smoothly, and on a short phone the film then slides. A
-   * click Playwright sends while either is moving is retried by scrolling the
-   * page itself, which leaves it on another step.
+   * Wait until neither the page nor the film moves. Counted in frames as well
+   * as time: on a slow machine one frame can outlast any short wait, and says
+   * nothing about whether the page has stopped.
    */
-  const jumpToStep = async (page: Page, name: string) => {
-    const audit = page.getByTestId("marketing-audit");
-    await audit.getByRole("button", { name }).click();
-    await expect(audit).toHaveAttribute("data-step", String(Number(name.charAt(5)) - 1));
-    await page.evaluate(
+  const atRest = (page: Page) =>
+    page.evaluate(
       () =>
         new Promise<void>((resolve) => {
           const place = () =>
             `${String(window.scrollY)}/${String(document.querySelector(".audit-rail")?.getBoundingClientRect().top)}`;
           let last = place();
           let since = performance.now();
+          let frames = 0;
           const look = (now: number) => {
             const at = place();
-            if (at !== last) [last, since] = [at, now];
-            if (now - since >= 200) resolve();
+            if (at === last) frames += 1;
+            else [last, since, frames] = [at, now, 0];
+            if (frames >= 12 && now - since >= 200) resolve();
             else requestAnimationFrame(look);
           };
           requestAnimationFrame(look);
         }),
     );
+
+  /** Press a step on the rail and wait for the film to arrive and rest. */
+  const jumpToStep = async (page: Page, name: string) => {
+    const audit = page.getByTestId("marketing-audit");
+    await audit.getByRole("button", { name }).click();
+    await expect(audit).toHaveAttribute("data-step", String(Number(name.charAt(5)) - 1));
+    await atRest(page);
   };
+
+  /**
+   * Press a button in the film where it is, as a visitor does. Playwright's
+   * own click scrolls the page when it retries, and here scrolling is the
+   * playhead: it moves the film to another step and hides the button.
+   */
+  const press = async (page: Page, button: Locator) => {
+    const spot = () =>
+      button.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        return node.contains(document.elementFromPoint(middle.x, middle.y)) ? middle : null;
+      });
+    await expect(async () => {
+      await atRest(page);
+      expect(await spot(), "the button is on screen with nothing over it").not.toBeNull();
+    }).toPass({ timeout: 10_000 });
+    const at = await spot();
+    if (!at) throw new Error("the button moved away before it was pressed");
+    await page.mouse.click(at.x, at.y);
+  };
+
+  /** Scroll to a scene, again if the page was still laying itself out the first time. */
+  const scrubToScene = (page: Page, progress: number, scene: string) =>
+    expect(async () => {
+      await scrubTo(page, progress);
+      await atRest(page);
+      await expect(page.getByTestId("marketing-audit")).toHaveAttribute("data-scene", scene, {
+        timeout: 500,
+      });
+    }).toPass({ timeout: 15_000 });
 
   // Scrolling alone shows all four steps, in both directions, with nothing to
   // click; the film stays pinned while it does.
@@ -1747,10 +1783,10 @@ test.describe("the home audit", () => {
   test("a visitor's own calls are carried on by the scroll", async ({ page }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
-    await scrubTo(page, 0.2);
+    await scrubToScene(page, 0.2, "call");
     await expect(callGroup(page)).toHaveAccessibleName("Your call on Meridian Supply");
     await expect(entities(page)).toHaveText("6");
-    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
     await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
     await scrubTo(page, 0.45);
     await framesSettled(page);
@@ -1770,7 +1806,7 @@ test.describe("the home audit", () => {
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
     await jumpToStep(page, "Step 2: Your calls");
-    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
     await expect(entities(page)).toHaveText("6");
     await expect(audit.getByRole("status")).toContainText("Your call on Wrenfield");
     // On a short phone the rail is under the header during the two long steps,
@@ -1856,14 +1892,14 @@ test.describe("the home audit", () => {
     // And through every state of the queue: AI deciding, cleared, undone, off again.
     await jumpToStep(page, "Step 2: Your calls");
     heights.push(await height());
-    await audit.getByRole("button", { name: "Let AI decide" }).click();
+    await press(page, audit.getByRole("button", { name: "Let AI decide" }));
     heights.push(await height());
-    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
     await expect(audit).toHaveAttribute("data-scene", "called");
     heights.push(await height());
-    await audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }).click();
+    await press(page, audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }));
     heights.push(await height());
-    await audit.getByRole("button", { name: "You decide" }).click();
+    await press(page, audit.getByRole("button", { name: "You decide" }));
     heights.push(await height());
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
