@@ -20,6 +20,7 @@
    does not belong is ringed in `--story-flag`, the corrected entities carry a
    `--story-corrected` check, and brand blue is the rail's moving light. */
 
+.story-audit-track,
 .story-audit-stage {
   container: audit / inline-size;
 }

@@ -8,9 +8,7 @@ import { StoryFlow } from "./demo/story-flow";
 import { UsageStream } from "./demo/usage-stream";
 import { AuditStory } from "./demo/audit-story";
 import { PriceCrescendo } from "./demo/price-crescendo";
-import { SourceLogo, sourceBrand } from "./demo/source-logo";
 import {
-  CUSTOM_SOURCES,
   DEMO_DATASETS,
   SOURCE_NAMES,
   DEFAULT_VOLUME_POSITION,
@@ -32,62 +30,6 @@ export function InteractiveStory() {
   const active = DEMO_DATASETS[dataset] ?? DEMO_DATASETS[0];
   const volume = volumeAtPosition(volumePosition);
   const count = packetCount(volumePosition);
-  const controls = (id: string) => (
-    <fieldset className="story-controls" disabled={auditing}>
-      <legend className="sr-only">Configure the {id === "flow" ? "flow" : "usage"} example</legend>
-      <div>
-        <label htmlFor={`${id}-dataset`}>Dataset</label>
-        <select
-          id={`${id}-dataset`}
-          value={dataset}
-          onChange={(e) => {
-            setDataset(Number(e.target.value));
-          }}
-        >
-          {DEMO_DATASETS.map((set, i) => (
-            <option key={set.name} value={i}>
-              {set.name}
-            </option>
-          ))}
-        </select>
-        <p>{active.grainLine}</p>
-      </div>
-      <div className="story-source-picker">
-        <span id={`${id}-sources-label`}>Sources for {active.name}</span>
-        <div role="group" aria-labelledby={`${id}-sources-label`}>
-          {SOURCE_NAMES.map((name, i) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={sources.includes(i)}
-              data-brand={sourceBrand(name)}
-              onClick={() => {
-                setAssignments((all) =>
-                  all.map((set, index) =>
-                    index !== dataset
-                      ? set
-                      : set.includes(i)
-                        ? set.filter((s) => s !== i)
-                        : [...set, i].sort((a, b) => a - b),
-                  ),
-                );
-              }}
-            >
-              <span aria-hidden="true">{sources.includes(i) ? "−" : "+"}</span>
-              <SourceLogo name={name} size={14} />
-              {name}
-              {CUSTOM_SOURCES.has(name) ? "*" : ""}
-            </button>
-          ))}
-        </div>
-        <p>* A custom integration, scoped and built with you.</p>
-      </div>
-      <VolumeControl id={`${id}-volume`} position={volumePosition} onChange={setVolumePosition} />
-      <p role="status" style={{ visibility: auditing ? "visible" : "hidden" }}>
-        Configuration is held while the audit plays.
-      </p>
-    </fieldset>
-  );
   return (
     <div ref={story} className="continuous-story">
       <TrailBridges
@@ -131,8 +73,8 @@ export function InteractiveStory() {
             <span className="story-muted">Nothing else does.</span>
           </h2>
           <p>
-            Choose the sources and the records across them. The estimate is the pricing page&rsquo;s
-            own for the same count.
+            Set the records across your sources. The estimate is the pricing page&rsquo;s own for
+            the same count.
           </p>
         </div>
         <div className="story-usage-summary">
@@ -149,7 +91,22 @@ export function InteractiveStory() {
             <span>within your organization</span>
           </div>
         </div>
-        {controls("usage")}
+        {/* One control, the one that moves the price. Sources and dataset are
+            chosen once, in the flow above: neither changes what this costs. */}
+        <fieldset className="story-controls" disabled={auditing}>
+          <legend className="sr-only">Adjust the usage example</legend>
+          <VolumeControl id="usage-volume" position={volumePosition} onChange={setVolumePosition} />
+          <p>
+            Sources and dataset follow your choices in{" "}
+            <a href="#flow" className="story-text-link">
+              the flow above
+            </a>
+            . Neither changes the price.
+          </p>
+          <p role="status" style={{ visibility: auditing ? "visible" : "hidden" }}>
+            Configuration is held while the audit plays.
+          </p>
+        </fieldset>
         <UsageStream
           sourceCount={sources.length}
           dataset={active.name}
@@ -169,9 +126,6 @@ export function InteractiveStory() {
             Read how usage is measured →
           </Link>
         </div>
-        <a href="#questions" className="story-next">
-          Next / A few things worth knowing <span aria-hidden="true">↓</span>
-        </a>
       </section>
     </div>
   );

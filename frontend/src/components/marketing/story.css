@@ -133,17 +133,6 @@ html:has(.marketing-story) {
   line-height: 1.7;
   max-width: 680px;
 }
-.story-next {
-  min-height: 56px;
-  margin-top: 40px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 13px;
-  color: var(--brand-ink);
-}
 .story-flow {
   margin: 0;
 }
@@ -321,30 +310,21 @@ html:has(.marketing-story) {
   color: var(--muted-foreground);
   line-height: 1.6;
 }
+/* The usage section's one control: the record count, the only input the
+   price reads. */
 .story-controls {
   display: grid;
-  grid-template-columns: 180px 1fr 250px;
-  gap: 32px;
+  gap: 4px;
+  max-width: 480px;
   border-top: 1px solid var(--border);
   padding-top: 24px;
   margin-top: 28px;
 }
-.story-controls label,
-.story-source-picker > span {
+.story-controls label {
   display: block;
   font-size: 12px;
   font-weight: 500;
   margin-bottom: 12px;
-}
-.story-controls select {
-  width: 100%;
-  height: 44px;
-  min-height: 44px;
-  border: 1px solid var(--border);
-  background: var(--background);
-  border-radius: 4px;
-  padding: 0 12px;
-  font-size: 13px;
 }
 .story-controls p {
   color: var(--muted-foreground);
@@ -352,26 +332,13 @@ html:has(.marketing-story) {
   line-height: 1.6;
   margin-top: 10px;
 }
-.story-source-picker > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.story-source-picker button {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  min-height: 44px;
-  border: 1px solid var(--border);
-  padding: 8px 10px;
-  font-size: 12px;
-  border-radius: 4px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.story-source-picker button[aria-pressed="true"] {
-  border-color: var(--foreground);
-  color: var(--foreground);
+/* A link inside a sentence: inline, at the sentence's size. Inline targets
+   are exempt from the 44px target rule (WCAG 2.5.8), and the block-level
+   min-height would otherwise open a gap in the line. */
+.story-controls p .story-text-link {
+  display: inline;
+  min-height: 0;
+  font-size: inherit;
 }
 .story-controls:disabled {
   opacity: 0.6;
@@ -425,6 +392,34 @@ html:has(.marketing-story) {
   position: relative;
   width: min(100%, 1000px);
   margin: 0 auto 28px;
+}
+/* The audit's scroll: the film pins while its track passes, and the reader's
+   scroll plays its four steps (audit-story.tsx, SCRUB_QUERY). The room is
+   reserved here, not by the script, so the page below never moves; without
+   scripting there is nothing to play and nothing is reserved. */
+.story-audit-track {
+  position: relative;
+  width: min(100%, 1000px);
+  margin: 0 auto;
+}
+@media (prefers-reduced-motion: no-preference) and (min-height: 560px) and (scripting: enabled) {
+  .story-audit-track::after {
+    display: block;
+    height: 300svh;
+    content: "";
+  }
+  .story-audit-pin {
+    position: sticky;
+    top: var(--audit-top);
+    z-index: 2;
+  }
+  .story-audit-pin .audit-desk {
+    zoom: var(--audit-zoom);
+  }
+  .story-audit-pin .story-audit-stage {
+    transform: translateY(var(--audit-shift));
+    transition: transform var(--duration-slow) var(--motion-ease-emphasized);
+  }
 }
 .story-audit-clock {
   position: absolute;
@@ -544,12 +539,6 @@ html:has(.marketing-story) {
   .story-processing {
     gap: 14px;
   }
-  .story-controls {
-    grid-template-columns: 160px 1fr;
-  }
-  .story-volume-control {
-    grid-column: 1 / -1;
-  }
 }
 @media (max-width: 800px) {
   .story-section {
@@ -653,22 +642,11 @@ html:has(.marketing-story) {
   .story-output-column .story-source:last-child {
     grid-column: 1 / -1;
   }
-  .story-controls {
-    grid-template-columns: 1fr;
-    gap: 24px;
-  }
   .story-controls p {
     font-size: 12px;
   }
-  .story-controls label,
-  .story-source-picker > span {
+  .story-controls label {
     font-size: 13px;
-  }
-  .story-source-picker button {
-    font-size: 13px;
-  }
-  .story-volume-control {
-    grid-column: auto;
   }
   .story-audit-bottom {
     gap: 12px;
@@ -797,7 +775,6 @@ html:has(.marketing-story) {
 }
 .trail-heading,
 .trail-note,
-.trail-next,
 .trail-diagram,
 .trail-source-picker {
   width: min(100%, 960px);
@@ -889,10 +866,6 @@ html:has(.marketing-story) {
 .trail-volume {
   width: min(100%, 480px);
   margin: 0 auto 20px;
-}
-.trail-next {
-  margin-top: auto;
-  margin-bottom: 0;
 }
 .trail-organization {
   width: min(100%, 960px);
@@ -1235,8 +1208,7 @@ html:has(.marketing-story) {
 
 .story-audit > .story-section-heading,
 .story-audit-bottom,
-.story-audit > .story-audit-note,
-.story-audit > .story-next {
+.story-audit > .story-audit-note {
   width: min(100%, 960px);
   margin-inline: auto;
 }
@@ -1410,8 +1382,7 @@ html:has(.marketing-story) {
 }
 .trail-source-picker button,
 .trail-dataset-choices button,
-.trail-dataset-detail select,
-.story-source-picker button {
+.trail-dataset-detail select {
   background: var(--story-surface);
 }
 
@@ -1438,25 +1409,21 @@ html:has(.marketing-story) {
   --source-brand: var(--brand-zoominfo);
   --source-on-fill: #ffffff;
 }
-.trail-source-picker button[data-brand],
-.story-source-picker button[data-brand] {
+.trail-source-picker button[data-brand] {
   color: var(--foreground);
   border-color: color-mix(in oklch, var(--source-brand) 60%, transparent);
   background: color-mix(in oklch, var(--source-brand) 14%, var(--background));
 }
-.trail-source-picker button[data-brand] .source-logo,
-.story-source-picker button[data-brand] .source-logo {
+.trail-source-picker button[data-brand] .source-logo {
   color: var(--source-brand);
 }
-.trail-source-picker button[data-brand][aria-pressed="true"],
-.story-source-picker button[data-brand][aria-pressed="true"] {
+.trail-source-picker button[data-brand][aria-pressed="true"] {
   color: var(--source-on-fill, var(--brand-on-fill));
   border-color: var(--source-brand);
   background: var(--source-brand);
 }
 .trail-source-picker button[data-brand][aria-pressed="true"] small,
-.trail-source-picker button[data-brand][aria-pressed="true"] .source-logo,
-.story-source-picker button[data-brand][aria-pressed="true"] .source-logo {
+.trail-source-picker button[data-brand][aria-pressed="true"] .source-logo {
   color: var(--source-on-fill, var(--brand-on-fill));
 }
 .source-logo {

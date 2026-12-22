@@ -3020,6 +3020,10 @@ function datasetsFor(state, orgName) {
   return state.datasets[orgName];
 }
 
+const PRICING = JSON.parse(
+  readFileSync(new URL("../../src/lib/pricing/reference.json", import.meta.url), "utf8"),
+);
+
 const server = http.createServer((req, res) => {
   void (async () => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
@@ -3033,6 +3037,22 @@ const server = http.createServer((req, res) => {
     // that has nothing to do with the code under test. The real handler reports
     // its backing store, so this does too.
     if (path === "/readyz") return send(res, 200, { ready: true, store: "mock", reason: null });
+
+    // ---- the public price estimate: the record count alone sets the price ---
+    // Answered before the credential check, as the real route is. The figures
+    // are the ones er-server publishes in reference.json; it computes no savings.
+    if (path === "/api/pricing/estimate" && req.method === "POST") {
+      const { quote } = await readBody(req);
+      if (!quote) return send(res, 200, { quote: null, savings: null });
+      const { records, term: selected, support } = quote;
+      const example = PRICING.exampleQuotes.find((row) => records <= row.records);
+      return send(res, 200, {
+        quote: example
+          ? { ...(support ? example.supported : example.base), records, selected }
+          : { status: "contact-sales", records, selected },
+        savings: null,
+      });
+    }
 
     // ---- the mock Google (ERWEB_OIDC_GOOGLE_ISSUER points here, #1399) ------
     if (path.startsWith("/oidc/") && (await handleOidc(req, res, url, PORT))) return;
