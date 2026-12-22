@@ -4,7 +4,7 @@ import { FILM_SOURCES, LEAD, LEAD_CLOSE_PAIR, PEOPLE, type Profile } from "./fil
  * The home page's record film: where every contact card is at every beat.
  *
  * Each card is one source record; each person owns one to four of them, at
- * most one per system. The film moves the same cards from scattered, to four
+ * most one from each system. The film moves the same cards from scattered, to four
  * untidy systems, to four clean ones, and folds the duplicates into one golden
  * record per person. Counts shown on screen are read from this model, so the
  * number and the picture cannot disagree.

@@ -1679,6 +1679,34 @@ test.describe("the home audit", () => {
       });
     }, progress);
 
+  /**
+   * Press a step on the rail and wait for the film to arrive and rest. The
+   * page scrolls there smoothly, and on a short phone the film then slides. A
+   * click Playwright sends while either is moving is retried by scrolling the
+   * page itself, which leaves it on another step.
+   */
+  const jumpToStep = async (page: Page, name: string) => {
+    const audit = page.getByTestId("marketing-audit");
+    await audit.getByRole("button", { name }).click();
+    await expect(audit).toHaveAttribute("data-step", String(Number(name.charAt(5)) - 1));
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const place = () =>
+            `${String(window.scrollY)}/${String(document.querySelector(".audit-rail")?.getBoundingClientRect().top)}`;
+          let last = place();
+          let since = performance.now();
+          const look = (now: number) => {
+            const at = place();
+            if (at !== last) [last, since] = [at, now];
+            if (now - since >= 200) resolve();
+            else requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+    );
+  };
+
   // Scrolling alone shows all four steps, in both directions, with nothing to
   // click; the film stays pinned while it does.
   test("scrolling plays all four steps, forwards and back", async ({ page }) => {
@@ -1688,7 +1716,8 @@ test.describe("the home audit", () => {
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit).toHaveAttribute("data-still", "true");
 
-    const rail: number[] = [];
+    const railTop = async () => (await page.locator(".audit-rail").boundingBox())?.y ?? NaN;
+    let pinnedAt = NaN;
     for (const [progress, scene] of [
       [0.02, "zone"],
       [0.2, "call"],
@@ -1699,10 +1728,11 @@ test.describe("the home audit", () => {
     ] as const) {
       await scrubTo(page, progress);
       await expect(audit).toHaveAttribute("data-scene", scene);
-      if (scene === "zone" || scene === "holds")
-        rail.push((await page.locator(".audit-rail").boundingBox())?.y ?? NaN);
+      if (scene === "zone") pinnedAt = await railTop();
     }
-    expect(Math.abs((rail[0] ?? 0) - (rail.at(-1) ?? NaN))).toBeLessThan(2);
+    // Polled: on a short phone the film rides up for the two long steps, and
+    // slides back over a transition when the last one shows.
+    await expect.poll(async () => Math.abs((await railTop()) - pinnedAt)).toBeLessThan(2);
     await expect(audit.getByText("Joined by your always-match rule")).toBeVisible();
 
     await scrubTo(page, 0.6);
@@ -1739,11 +1769,20 @@ test.describe("the home audit", () => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
-    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    await jumpToStep(page, "Step 2: Your calls");
     await audit.getByRole("button", { name: "Keep separate" }).click();
     await expect(entities(page)).toHaveText("6");
     await expect(audit.getByRole("status")).toContainText("Your call on Wrenfield");
-    await audit.getByRole("button", { name: "Step 4: It holds" }).click();
+    // On a short phone the rail is under the header during the two long steps,
+    // so a visitor there scrolls on instead of pressing it.
+    const railCovered = await page.evaluate(() => {
+      const header = document.querySelector('[data-testid="marketing-header"]');
+      const rail = document.querySelector(".audit-rail");
+      if (!header || !rail) throw new Error("no header or rail");
+      return rail.getBoundingClientRect().top < header.getBoundingClientRect().bottom;
+    });
+    if (railCovered) await scrubTo(page, 0.95);
+    else await jumpToStep(page, "Step 4: It holds");
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
@@ -1811,12 +1850,11 @@ test.describe("the home audit", () => {
         "Step 3: Unmerge",
         "Step 4: It holds",
       ][step - 1];
-      await audit.getByRole("button", { name: name ?? "" }).click();
-      await expect(audit).toHaveAttribute("data-step", String(step - 1));
+      await jumpToStep(page, name ?? "");
       heights.push(await height());
     }
     // And through every state of the queue: AI deciding, cleared, undone, off again.
-    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    await jumpToStep(page, "Step 2: Your calls");
     heights.push(await height());
     await audit.getByRole("button", { name: "Let AI decide" }).click();
     heights.push(await height());
