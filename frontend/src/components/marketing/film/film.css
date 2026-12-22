@@ -1,0 +1,308 @@
+/* The home page's record film (record-film.tsx) and the closing iris. Grayscale;
+   brand blue is the thread and its dots only, per landing-page. */
+
+/* The still layout: hero, one frame of the last beat, the beats as a grid.
+   Reduced motion, the axe sweep and the visual baselines see this. */
+.film {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+}
+.film-opening,
+.film-beats {
+  padding-inline: max(24px, calc((100vw - 1280px) / 2));
+}
+.film-opening {
+  display: flex;
+}
+.film-opening > .story-hero {
+  flex: 1;
+  min-width: 0;
+}
+.film-period {
+  color: var(--brand);
+}
+.film-stage {
+  position: relative;
+  height: 560px;
+  overflow: clip;
+  pointer-events: none;
+}
+.film-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.film-count {
+  position: absolute;
+  right: max(24px, calc((100vw - 1280px) / 2));
+  top: 20px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  /* Cards pass behind it, so it carries its own opaque ground. */
+  padding: 8px 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.film-count strong {
+  font-family: var(--font-sans, inherit);
+  font-size: clamp(24px, 2.4vw, 34px);
+  line-height: 1;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.film-beats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 40px;
+  margin: 0;
+  padding-block: 48px;
+  list-style: none;
+}
+.film-index {
+  color: var(--brand-ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+.film-copy h2 {
+  margin: 16px 0;
+  font-size: clamp(26px, 2.4vw, 34px);
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.film-copy p {
+  color: var(--muted-foreground);
+  font-size: clamp(16px, 1.3vw, 19px);
+  line-height: 1.55;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .film {
+    --film-port: calc(100svh - 64px);
+  }
+  /* The stage pins under the header for the whole track, which ends with the
+     section; the copy flows over it. */
+  .film-track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .film-stage {
+    position: sticky;
+    top: 64px;
+    height: var(--film-port);
+  }
+  .film-opening,
+  .film-beats {
+    position: relative;
+    z-index: 1;
+  }
+  .film-opening {
+    min-height: var(--film-port);
+  }
+  .film-beats {
+    display: block;
+    padding-block: 0;
+  }
+  .film-beat {
+    display: flex;
+    align-items: center;
+    min-height: 125svh;
+    /* A jump to a beat lands on its centre, the frame the film draws for it. */
+    scroll-margin-top: calc((var(--film-port) - 125svh) / 2);
+  }
+  .film-copy {
+    width: min(100%, 31vw, 430px);
+  }
+  .film-copy h2 {
+    font-size: clamp(32px, 3.7vw, 56px);
+    line-height: 1.06;
+    letter-spacing: -0.05em;
+  }
+  /* The headline's lines rise into place as the blocks arrive. */
+  .film-opening h1 > span {
+    animation: film-rise 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .film-opening h1 > span:nth-child(2) {
+    animation-delay: 110ms;
+  }
+}
+@keyframes film-rise {
+  from {
+    transform: translateY(0.45em);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    transform: none;
+    clip-path: inset(-0.1em -0.1em -0.25em -0.1em);
+  }
+}
+
+@media (max-width: 800px) {
+  .film-opening,
+  .film-beats {
+    padding-inline: 20px;
+  }
+  .film-stage {
+    height: 420px;
+  }
+  .film-count {
+    top: 12px;
+    right: 20px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .film-stage {
+      height: var(--film-port);
+    }
+    /* Room for the cookie banner: the way in stays on a phone's first screen. */
+    .film-opening {
+      min-height: calc(var(--film-port) - 132px);
+    }
+    .film-opening > .story-hero {
+      min-height: 0;
+    }
+    /* The picture holds the top of the screen, the copy the bottom. */
+    .film-copy {
+      width: 100%;
+      transform: translateY(24svh);
+    }
+    .film-copy h2 {
+      font-size: 32px;
+      margin: 10px 0;
+    }
+  }
+}
+
+/* ── The closing iris: the last dot opens until it is the page. ───────────── */
+.film-finale {
+  position: relative;
+}
+.film-finale-panel {
+  /* The one inverted surface, so the light theme's own values. */
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.145 0 0);
+  --muted-foreground: oklch(0.45 0 0);
+  --brand-ink: oklch(0.514 0.215 264.3);
+  --border: oklch(0.88 0 0);
+  display: grid;
+  place-items: center;
+  min-height: 70svh;
+  padding: 80px 24px;
+  background: var(--background);
+  color: var(--foreground);
+  text-align: center;
+}
+.film-finale-panel h2 {
+  max-width: 16ch;
+  margin-inline: auto;
+  font-size: clamp(38px, 6vw, 88px);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+.film-finale-panel p {
+  max-width: 36rem;
+  margin: 24px auto 0;
+  color: var(--muted-foreground);
+  font-size: 18px;
+  line-height: 1.55;
+}
+.film-finale-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px 28px;
+  margin-top: 36px;
+}
+.film-finale-thread {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) and (animation-range: contain) {
+    .film-finale {
+      height: 210svh;
+      view-timeline: --finale block;
+      view-timeline-inset: 64px 0px;
+    }
+    .film-finale-stage {
+      position: sticky;
+      top: 64px;
+      height: calc(100svh - 64px);
+      overflow: clip;
+    }
+    .film-finale-panel {
+      height: 100%;
+      min-height: 0;
+      animation: film-iris 1ms linear both;
+      animation-timeline: --finale;
+      animation-range: contain 12% contain 72%;
+    }
+    /* The words arrive once the circle is wide enough to hold them. */
+    .film-finale-panel > div {
+      animation: film-words 1ms linear both;
+      animation-timeline: --finale;
+      animation-range: contain 48% contain 72%;
+    }
+    /* The thread drops to the middle of the screen, its dot leading. */
+    .film-finale-thread {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      display: block;
+      width: 1.5px;
+      height: 50%;
+      background: var(--brand);
+      animation: film-drop 1ms linear both;
+      animation-timeline: --finale;
+      animation-range: entry 40% contain 12%;
+    }
+    .film-finale-thread::after {
+      position: absolute;
+      bottom: -7px;
+      left: 50%;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--brand);
+      translate: -50% 0;
+      content: "";
+    }
+  }
+}
+@keyframes film-iris {
+  from {
+    clip-path: circle(0 at 50% 50%);
+  }
+  to {
+    clip-path: circle(75% at 50% 50%);
+  }
+}
+@keyframes film-words {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes film-drop {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: none;
+  }
+}

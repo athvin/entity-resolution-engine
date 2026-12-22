@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { FastForward, Pause, Play, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,9 @@ import { AuditDesk, type AuditPress } from "../scene/audit-desk";
 import {
   AUDIT_POSTER,
   allStatuses,
+  momentAt,
   pendingPairs,
+  progressOf,
   reduceAudit,
   statusAt,
   stepOf,
@@ -33,6 +35,13 @@ const PRESS_AFTER = 900;
 /** How much of the window must be on screen for the film to start: ScenePlayback's rule. */
 const SEEN = 0.4;
 const STATUSES = allStatuses();
+/** When scrolling drives the film. story.css reserves the scroll under the same query. */
+const SCRUB_QUERY = "(prefers-reduced-motion: no-preference) and (min-height: 560px)";
+/** The sticky header, and the space kept around the pinned film. */
+const HEADER = 64;
+const PIN_GAP = 10;
+/** The film shrinks this far to fit a small screen, and no further: it stays readable. */
+const MIN_FIT = 0.82;
 
 type Segment = { duration: number; action: AuditAction | null; press: AuditPress };
 
@@ -93,6 +102,12 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
  * taken back), and a record that joined by itself and does not belong. The
  * stage is AuditDesk; this owns the time.
  *
+ * The reader's scroll plays it: the film pins under the header while its track
+ * passes, and each stretch of the scroll is one moment (AUDIT_MOMENTS), in both
+ * directions. Every control still works, and a visitor's own calls are carried
+ * through the later steps. Under reduced motion, or in a window too short to
+ * pin in, nothing pins and the film below is played by a clock instead.
+ *
  * One clock (`.story-audit-clock`, a WAAPI animation) times each moment, so
  * pausing, scrolling away and switching tabs all hold the same thing the
  * stage's CSS holds. It starts once 40% of its window is on screen, waits at
@@ -102,11 +117,18 @@ function segmentFor(state: AuditState, autopilotFrom: AuditScene | null): Segmen
  */
 export function AuditStory({ onRunning }: { onRunning: (running: boolean) => void }) {
   const host = useRef<HTMLElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const pin = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const clockNode = useRef<HTMLSpanElement>(null);
   const clock = useRef<Animation | null>(null);
   const [state, dispatch] = useReducer(reduceAudit, AUDIT_POSTER);
   const [ready, setReady] = useState(false);
+  const [scrub, setScrub] = useState(false);
+  /** How the pinned film is fitted: its scale, its rest below the header, and what still hangs over. */
+  const [fit, setFit] = useState({ zoom: 1, top: HEADER + PIN_GAP, over: 0 });
+  const moment = useRef<number | null>(null);
+  const touched = useRef(false);
   const [reduced, setReduced] = useState(false);
   const [prepared, setPrepared] = useState(false);
   const [started, setStarted] = useState(false);
@@ -116,12 +138,12 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
   const [autopilotFrom, setAutopilotFrom] = useState<AuditScene | null>(null);
   const [settledAt, setSettledAt] = useState<AuditState | null>(null);
 
-  const segment = started ? segmentFor(state, autopilotFrom) : null;
+  const segment = started && !scrub ? segmentFor(state, autopilotFrom) : null;
   const settled = settledAt === state;
   const running = segment !== null && !settled;
-  const held = !started || paused || !inView || hidden;
+  const held = (scrub ? !prepared : !started || paused) || !inView || hidden;
   // The poster: until the film is prepared, and under reduced motion until started.
-  const still = !started && (!prepared || reduced);
+  const still = scrub ? !prepared : !started && (!prepared || reduced);
 
   // Swap the poster for the film's first frame, held until it is seen.
   const prepare = useCallback(() => {
@@ -140,6 +162,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     setPaused(false);
     setPrepared(true);
     setStarted(true);
+    touched.current = true;
     dispatch(action);
   }, []);
 
@@ -149,38 +172,121 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
       typeof window.matchMedia === "function"
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
+    const pinned =
+      typeof window.matchMedia === "function" && typeof IntersectionObserver !== "undefined"
+        ? window.matchMedia(SCRUB_QUERY)
+        : null;
     const sync = () => {
       setReduced(preference?.matches ?? false);
+      setScrub(pinned?.matches ?? false);
     };
     sync();
     preference?.addEventListener("change", sync);
+    pinned?.addEventListener("change", sync);
     // Reduced motion keeps the poster. Otherwise a link to the audit starts
     // it at once; without an observer to say when it is near, it is prepared now.
-    if (!preference?.matches) {
+    if (!preference?.matches && !pinned?.matches) {
       if (window.location.hash === "#audit") start();
       else if (typeof IntersectionObserver === "undefined") prepare();
     }
-    const navigate = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-start-audit]")) start();
-    };
     const visibility = () => {
       setHidden(document.hidden);
     };
-    document.addEventListener("click", navigate);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       preference?.removeEventListener("change", sync);
-      document.removeEventListener("click", navigate);
+      pinned?.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [start, prepare]);
+
+  // Scrolling is the playhead. Each change of moment is one dispatch, so the
+  // stage's own entrances play as they would on a click.
+  useEffect(() => {
+    const [box, held, film] = [track.current, pin.current, stage.current];
+    if (!scrub || !box || !held || !film) return;
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const bounds = box.getBoundingClientRect();
+      // Not until it is near: see the note on `prepare` below.
+      if (bounds.top > window.innerHeight * 2 || bounds.bottom < -window.innerHeight) return;
+      const rest = Number.parseFloat(getComputedStyle(held).top) || 0;
+      const travel = bounds.height - held.offsetHeight;
+      const next = momentAt(travel > 0 ? (rest - bounds.top) / travel : 0);
+      const from = moment.current;
+      setPrepared(true);
+      if (from === next) return;
+      moment.current = next;
+      if (next === 0) touched.current = false;
+      dispatch({ type: "scrub", moment: next, from: from ?? next, touched: touched.current });
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(read);
+    };
+    // The rail and the window are what must be seen; on a phone the history
+    // stacks beneath them and scrolls into view once the film lets go.
+    const measure = () => {
+      const desk = film.querySelector<HTMLElement>(".audit-desk");
+      const frameNode = film.querySelector<HTMLElement>(".audit-window");
+      if (!desk || !frameNode) return;
+      const zoom = Number.parseFloat(getComputedStyle(desk).zoom) || 1;
+      const seen =
+        (frameNode.getBoundingClientRect().bottom - desk.getBoundingClientRect().top) / zoom;
+      const room = window.innerHeight - HEADER - PIN_GAP * 2;
+      const scale = Math.max(MIN_FIT, Math.min(1, room / seen));
+      const spare = room - seen * scale;
+      const fitted = {
+        zoom: Math.round(scale * 200) / 200,
+        top: Math.round(HEADER + PIN_GAP + Math.max(0, spare / 2)),
+        over: Math.round(Math.max(0, -spare)),
+      };
+      setFit((old) =>
+        old.zoom === fitted.zoom && old.top === fitted.top && old.over === fitted.over
+          ? old
+          : fitted,
+      );
+      queue();
+    };
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(box);
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      sizes.disconnect();
+      window.removeEventListener("scroll", queue);
+      window.removeEventListener("resize", measure);
+      moment.current = null;
+    };
+  }, [scrub]);
+
+  /** The rail moves the reader, so the scroll and the film never disagree. */
+  const scrollToStep = (target: number) => {
+    const [box, held] = [track.current, pin.current];
+    if (!box || !held) return;
+    const rest = Number.parseFloat(getComputedStyle(held).top) || 0;
+    const bounds = box.getBoundingClientRect();
+    const travel = bounds.height - held.offsetHeight;
+    window.scrollTo({
+      top: window.scrollY + bounds.top - rest + travel * progressOf(target),
+      behavior: "smooth",
+    });
+  };
 
   // Near (within a screen of the viewport) swaps the poster for the film's
   // first frame, held. Not at hydration: WebKit moves a reader parked at the
   // very bottom of the page when the stage changes state far above them.
   useEffect(() => {
     const node = stage.current;
-    if (!node || prepared || reduced || !ready || typeof IntersectionObserver === "undefined")
+    if (
+      !node ||
+      scrub ||
+      prepared ||
+      reduced ||
+      !ready ||
+      typeof IntersectionObserver === "undefined"
+    )
       return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -192,12 +298,12 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     return () => {
       observer.disconnect();
     };
-  }, [prepared, reduced, ready, prepare]);
+  }, [scrub, prepared, reduced, ready, prepare]);
 
-  // In view (20% of the section) pauses and resumes the film. A batch can hold
+  // In view (20% of the section, or of the pinned film) pauses and resumes the film. A batch can hold
   // both an old and a new observation of the section; the last one is current.
   useEffect(() => {
-    const root = host.current;
+    const root = scrub ? stage.current : host.current;
     if (!root || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -209,14 +315,21 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [scrub]);
 
   // Seen (40% of the window) starts it, once, unless reduced motion is on.
   // The window, not the whole stage: on a phone the history stacks under it,
   // and a target taller than 2.5 screens can never be 40% seen.
   useEffect(() => {
     const node = stage.current?.querySelector(".audit-window") ?? stage.current;
-    if (!node || started || reduced || !ready || typeof IntersectionObserver === "undefined")
+    if (
+      !node ||
+      scrub ||
+      started ||
+      reduced ||
+      !ready ||
+      typeof IntersectionObserver === "undefined"
+    )
       return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -229,7 +342,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
     return () => {
       observer.disconnect();
     };
-  }, [started, reduced, ready, start]);
+  }, [scrub, started, reduced, ready, start]);
 
   // The clock: one animation per moment, finished means the moment is over.
   useEffect(() => {
@@ -266,8 +379,8 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
   }, [running, inView, onRunning]);
 
   const step = stepOf(state.scene);
-  const waiting = started && waits(state.scene) && autopilotFrom === null;
-  const done = state.scene === "holds" && (settled || !started);
+  const waiting = !scrub && started && waits(state.scene) && autopilotFrom === null;
+  const done = state.scene === "holds" && (scrub || settled || !started);
   return (
     <section
       id="audit"
@@ -292,43 +405,60 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
           any of them can be taken back, and a record that joined by mistake can be unmerged.
         </p>
       </div>
-      <div
-        ref={stage}
-        id="audit-stage"
-        className="story-audit-stage"
-        data-hold={held && !still}
-        data-still={still}
-      >
-        <span ref={clockNode} className="story-audit-clock" aria-hidden="true" />
+      <div ref={track} className="story-audit-track">
+        {/* On the track, not the film: the trail's ends stay put while it is pinned. */}
         <span className="trail-audit-entry" data-audit-entry aria-hidden="true" />
         <span className="trail-audit-exit" data-audit-exit aria-hidden="true" />
-        <AuditDesk
-          state={state}
-          ready={ready}
-          press={segment?.press ?? null}
-          segment={segment?.duration ?? 0}
-          onMode={(mode) => {
-            act({ type: "mode", mode });
-          }}
-          onDecide={(pair, call) => {
-            act({ type: "decide", pair, call });
-          }}
-          onUndo={(pair) => {
-            act({ type: "undo", pair });
-          }}
-          onTakeBack={(pair) => {
-            act({ type: "takeBack", pair });
-          }}
-          onTick={(ticked) => {
-            act({ type: "tick", ticked });
-          }}
-          onUnmerge={() => {
-            act({ type: "unmerge" });
-          }}
-          onJump={(target) => {
-            act({ type: "jump", step: target });
-          }}
-        />
+        <div
+          ref={pin}
+          className="story-audit-pin"
+          style={
+            {
+              "--audit-top": `${String(fit.top)}px`,
+              "--audit-zoom": fit.zoom,
+              // Where even the smallest fit is too tall, the two long steps ride up by the rest.
+              "--audit-shift": step === 1 || step === 2 ? `${String(-fit.over)}px` : "0px",
+            } as CSSProperties
+          }
+        >
+          <div
+            ref={stage}
+            id="audit-stage"
+            className="story-audit-stage"
+            data-hold={held && !still}
+            data-still={still}
+          >
+            <span ref={clockNode} className="story-audit-clock" aria-hidden="true" />
+            <AuditDesk
+              state={state}
+              ready={ready}
+              press={segment?.press ?? null}
+              segment={segment?.duration ?? 0}
+              onMode={(mode) => {
+                act({ type: "mode", mode });
+              }}
+              onDecide={(pair, call) => {
+                act({ type: "decide", pair, call });
+              }}
+              onUndo={(pair) => {
+                act({ type: "undo", pair });
+              }}
+              onTakeBack={(pair) => {
+                act({ type: "takeBack", pair });
+              }}
+              onTick={(ticked) => {
+                act({ type: "tick", ticked });
+              }}
+              onUnmerge={() => {
+                act({ type: "unmerge" });
+              }}
+              onJump={(target) => {
+                if (scrub) scrollToStep(target);
+                else act({ type: "jump", step: target });
+              }}
+            />
+          </div>
+        </div>
       </div>
       <div className="story-audit-bottom">
         <div>
@@ -347,7 +477,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
           </div>
         </div>
         <div className="story-audit-controls">
-          {ready && !started && (
+          {ready && !scrub && !started && (
             <Button variant="outline" onClick={start}>
               <Play aria-hidden="true" />
               {reduced ? "Walk through the audit" : "Play the audit"}
@@ -376,7 +506,7 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
               Play it for me
             </Button>
           )}
-          {started && settled && (
+          {!scrub && started && settled && (
             <Button variant="outline" onClick={start}>
               <RotateCcw aria-hidden="true" />
               Replay audit
@@ -391,9 +521,6 @@ export function AuditStory({ onRunning }: { onRunning: (running: boolean) => voi
         reasons, and undoable. It runs on DupeZero&apos;s AI key, so ask us to switch it on. A
         correction changes the grouping; it does not retrain the matching model.
       </p>
-      <a href="#usage" className="story-next">
-        Next / See what it costs <span aria-hidden="true">↓</span>
-      </a>
     </section>
   );
 }

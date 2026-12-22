@@ -176,15 +176,6 @@ function TrailDiagram({
   );
 }
 
-function TrailNext({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a className="story-next trail-next" href={href}>
-      <span>{children}</span>
-      <ArrowDown size={16} aria-hidden="true" />
-    </a>
-  );
-}
-
 /** The key under the picker: each selected source's mark, then the four stage shapes. */
 function TrailKey({ sources }: { sources: readonly SourceName[] }) {
   return (
@@ -319,7 +310,6 @@ export function StoryFlow({
               <TrailKey sources={selected} />
             </div>
           </TrailDiagram>
-          <TrailNext href="#dataset">Next / Give the records a dataset</TrailNext>
         </section>
         <section
           id="dataset"
@@ -392,7 +382,6 @@ export function StoryFlow({
           <p className="trail-note">
             A source can feed more than one dataset. Each dataset keeps its own configuration.
           </p>
-          <TrailNext href="#dedupe">Next / Turn those records into entities</TrailNext>
         </section>
         <section id="dedupe" className="story-section trail-panel" data-testid="trail-dedupe-panel">
           <div className="trail-heading">
@@ -499,7 +488,6 @@ export function StoryFlow({
               </ol>
             </TrailDiagram>
           </ScrollScene>
-          <TrailNext href="#egress">Next / Put the results to work</TrailNext>
         </section>
         <section id="egress" className="story-section trail-panel" data-testid="trail-egress-panel">
           <div className="trail-heading">
@@ -556,10 +544,6 @@ export function StoryFlow({
             Illustrative connections. Writing back is built for Salesforce; ZoomInfo would be a
             scoped custom integration. External writes are tracked separately from resolution.
           </p>
-          <a className="story-next trail-next" href="#audit" data-start-audit>
-            <span>And if a match is wrong? / Follow an audit</span>
-            <ArrowDown size={16} aria-hidden="true" />
-          </a>
         </section>
         <Dialog open={inspect} onOpenChange={setInspect}>
           <DialogContent className="story-record-dialog">

@@ -69,28 +69,33 @@ export function DedupeStage({ example }: { example: SceneExample }) {
           />
         ))}
       </div>
-      <div className="dedupe-evidence" data-moment="match">
-        <p className="dedupe-pair">
-          <strong>{pairName(close)}</strong>
-          <span>{`${formatProbability(closeScore)}: ${verdict(closeScore)}`}</span>
-        </p>
-        {close.comparisons.map((comparison) => (
-          <EvidenceBar
-            key={comparison.field}
-            label={comparison.field}
-            detail={comparison.level}
-            weight={comparison.weight}
-            max={max}
-          />
-        ))}
-        <p className="dedupe-clear">
-          {`${pairName(clear)}: ${formatProbability(clearScore)}, ${verdict(clearScore)}`}
+      {/* One group, so the decision lands under the evidence it was made on
+          instead of replacing it: Review reads as a judgement of what Match
+          showed, whatever height the dataset's comparisons give the card. */}
+      <div className="dedupe-judgement">
+        <div className="dedupe-evidence" data-moment="match">
+          <p className="dedupe-pair">
+            <strong>{pairName(close)}</strong>
+            <span>{`${formatProbability(closeScore)}: ${verdict(closeScore)}`}</span>
+          </p>
+          {close.comparisons.map((comparison) => (
+            <EvidenceBar
+              key={comparison.field}
+              label={comparison.field}
+              detail={comparison.level}
+              weight={comparison.weight}
+              max={max}
+            />
+          ))}
+          <p className="dedupe-clear">
+            {`${pairName(clear)}: ${formatProbability(clearScore)}, ${verdict(clearScore)}`}
+          </p>
+        </div>
+        <p className="dedupe-decision" data-moment="review">
+          <strong>Accepted</strong>
+          <span>{`Same ${example.kind}. The decision and its reason are recorded.`}</span>
         </p>
       </div>
-      <p className="dedupe-decision" data-moment="review">
-        <strong>Accepted</strong>
-        <span>{`Same ${example.kind}. The decision and its reason are recorded.`}</span>
-      </p>
       <GoldenCard
         className="dedupe-golden"
         data-moment="reconcile"

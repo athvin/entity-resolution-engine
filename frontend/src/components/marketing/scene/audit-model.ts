@@ -80,7 +80,8 @@ export type AuditAction =
   | { type: "takeBack"; pair: PairId }
   | { type: "tick"; ticked: boolean }
   | { type: "unmerge" }
-  | { type: "jump"; step: number };
+  | { type: "jump"; step: number }
+  | { type: "scrub"; moment: number; from: number; touched: boolean };
 
 /** The step rail: four steps over the six moments. */
 export const AUDIT_STEPS = [
@@ -413,6 +414,8 @@ export function reduceAudit(state: AuditState, action: AuditAction): AuditState 
       return state.scene === "audit" && state.ticked ? { ...state, scene: "unmerged" } : state;
     case "jump":
       return jumpTo(state, action.step);
+    case "scrub":
+      return scrubTo(state, action);
   }
 }
 
@@ -436,6 +439,83 @@ function jumpTo(state: AuditState, step: number): AuditState {
   const { undone } = state;
   if (step === 2) return { scene: "audit", mode, calls, undone, ticked: false };
   return { scene: "holds", mode, calls, undone, ticked: true };
+}
+
+/**
+ * The film's moments in scroll order: the usual path, one change at a time, so
+ * scrolling shows everything a click would. Reached through the reducer
+ * itself, so a moment can never be a state the controls could not make.
+ */
+export const AUDIT_MOMENTS: readonly AuditState[] = (
+  [
+    { type: "advance" },
+    { type: "mode", mode: "ai" },
+    { type: "decide", pair: "fennick", call: "apart" },
+    { type: "advance" },
+    { type: "tick", ticked: true },
+    { type: "unmerge" },
+    { type: "advance" },
+  ] satisfies AuditAction[]
+).reduce<AuditState[]>(
+  (moments, action) => [...moments, reduceAudit(moments.at(-1) ?? AUDIT_START, action)],
+  [AUDIT_START],
+);
+/** Each moment's share of the scroll: the ones with more to read get more of it. */
+const MOMENT_SHARES = [1.1, 0.9, 1, 1, 1, 0.6, 0.9, 0.8] as const;
+const SHARE_TOTAL = MOMENT_SHARES.reduce((sum, share) => sum + share, 0);
+
+/** The moment at `progress` (0–1) of the pinned scroll. */
+export function momentAt(progress: number): number {
+  let edge = 0;
+  for (const [index, share] of MOMENT_SHARES.entries()) {
+    edge += share / SHARE_TOTAL;
+    if (progress < edge) return index;
+  }
+  return MOMENT_SHARES.length - 1;
+}
+
+/** Where in the scroll a step begins to show: the middle of its first moment. */
+export function progressOf(step: number): number {
+  const first = AUDIT_MOMENTS.findIndex((moment) => stepOf(moment.scene) === step);
+  const before = MOMENT_SHARES.slice(0, first).reduce<number>((sum, share) => sum + share, 0);
+  return (before + (MOMENT_SHARES[first] ?? 0) / 2) / SHARE_TOTAL;
+}
+
+function momentOf(state: AuditState): number {
+  switch (state.scene) {
+    case "zone":
+      return 0;
+    case "call":
+      return state.mode === "you" ? 1 : 2;
+    case "called":
+      return 3;
+    case "audit":
+      return state.ticked ? 5 : 4;
+    case "unmerged":
+      return 6;
+    case "holds":
+      return 7;
+  }
+}
+
+/**
+ * The state scrolling to a moment shows. Until the visitor touches a control
+ * it is the usual path. After that their own calls are kept: scrolling moves
+ * the film between steps around them, and never makes a call in their queue.
+ */
+function scrubTo(
+  state: AuditState,
+  { moment, from, touched }: { moment: number; from: number; touched: boolean },
+): AuditState {
+  if (!touched || moment === 0) return AUDIT_MOMENTS[moment] ?? state;
+  // Already further along by their own hand: scrolling on does not undo it.
+  if (moment > from && momentOf(state) >= moment) return state;
+  if (moment <= 3) return deciding(state.scene) ? state : settle({ ...state, ticked: false });
+  if (moment === 7) return jumpTo(state, 3);
+  const joined = jumpTo(state, 2);
+  if (moment === 4) return joined;
+  const ticked: AuditState = { ...joined, ticked: true };
+  return moment === 5 ? ticked : { ...ticked, scene: "unmerged" };
 }
 
 /** The call on Meridian's pair, which the record view and the next run follow. */

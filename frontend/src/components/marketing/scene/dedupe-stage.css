@@ -9,8 +9,12 @@
    Scrubbed (motion allowed AND view timelines supported): the four moments
    share one frame on the pinned stage, driven by the scene's `--scene`
    timeline, and each one has the frame to itself: the evidence leaves before
-   the decision arrives, and the records before the golden record does, because
-   a reader can park the scroll on any frame between them. Beat i of 4 is centred at progress i/3, so the keyframes turn at
+   a reader can park the scroll on any frame between them, and that frame must
+   never be empty. Each moment builds on the last: the records clean up large
+   and centred, rise to make room for the evidence, the decision is stamped
+   under the evidence it was made on, and the records then fall back to the
+   centre and collapse into the golden record, which arrives on top of them.
+   Beat i of 4 is centred at progress i/3, so the keyframes turn at
    0%, 33%, 67% and 100%. Transform and opacity only, a handful of keyframes
    each; all stage text is `--foreground`, so a reader who parks the scroll
    mid-fade never leaves muted text under the AA floor. */
@@ -56,6 +60,10 @@
 .dedupe-clear {
   font-size: 12px;
 }
+.dedupe-judgement {
+  display: grid;
+  gap: 12px;
+}
 .dedupe-decision {
   display: inline-flex;
   flex-wrap: wrap;
@@ -66,6 +74,7 @@
   padding: 8px 14px;
   border: 1.5px solid var(--foreground);
   border-radius: 999px;
+  background: var(--background);
   font-size: 12px;
 }
 .dedupe-decision strong {
@@ -93,19 +102,36 @@
       margin: 0;
       translate: -50% -50%;
     }
+    /* The stage is the whole pinned viewport, so each moment is sized to
+       carry it rather than sit small in the middle of it. --dd-focus is how
+       much the records grow while they are the only thing on the stage. */
+    /* --dd-rise is where the records wait while the evidence is up, and
+       --dd-drop where the evidence group sits below them. */
+    .dedupe-stage {
+      --dd-rise: -30cqh;
+      --dd-drop: 10cqh;
+    }
     .dedupe-records {
-      width: min(680px, 92cqw);
+      --dd-focus: 1.12;
+      width: min(720px, 84cqw);
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
-    .dedupe-evidence {
-      width: min(480px, 88cqw);
+    .dedupe-judgement {
+      width: min(540px, 88cqw);
+      justify-items: center;
     }
+    .dedupe-evidence {
+      width: 100%;
+    }
+    /* fit-content, not max-content: a max-content item widens the group's
+       grid track to the whole sentence, dragging the evidence card past the
+       stage edge on a phone. */
     .dedupe-decision {
-      width: max-content;
-      max-width: 88cqw;
+      width: fit-content;
+      max-width: 100%;
     }
     .dedupe-golden {
-      width: min(340px, 82cqw);
+      width: min(380px, 82cqw);
     }
     .dedupe-roll {
       display: flex;
@@ -139,6 +165,7 @@
         .dedupe-records,
         .dedupe-record,
         .dedupe-roll > span,
+        .dedupe-judgement,
         .dedupe-evidence,
         .scene-evidence-bar,
         .dedupe-decision,
@@ -168,6 +195,9 @@
     .dedupe-record[data-index="2"] .dedupe-roll > span {
       animation-name: dedupe-roll-2;
     }
+    .dedupe-judgement {
+      animation-name: dedupe-judgement;
+    }
     .dedupe-evidence {
       animation-name: dedupe-evidence;
     }
@@ -182,8 +212,20 @@
     }
 
     /* A phone's pinned stage is short: the records drop their fields and the
-       evidence its detail, so each moment still fits the frame. */
+       evidence its detail, so each moment still fits the frame, and nothing
+       grows past its laid-out size. */
     @container (max-height: 520px) {
+      .dedupe-records {
+        --dd-focus: 1;
+      }
+      .dedupe-records,
+      .dedupe-judgement {
+        --dd-rise: -38cqh;
+        --dd-drop: 7cqh;
+      }
+      .dedupe-decision span {
+        display: none;
+      }
       .dedupe-record .scene-record-fields,
       .dedupe-evidence .scene-evidence-label small,
       .dedupe-clear {
@@ -206,35 +248,38 @@
   }
 }
 
-/* 0%: three records, as they arrived. Values clean up by ~20%. */
+/* 0%: three records, as they arrived, large and centred while they are the
+   whole picture. Values clean up by ~20%; the records then rise to share the
+   frame with the evidence and the decision, and at the end fall back to the
+   centre, where they converge and the golden record lands on top of them. */
 @keyframes dedupe-records {
   0%,
-  14% {
+  18% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0) scale(var(--dd-focus));
   }
   30%,
   70% {
     opacity: 1;
-    transform: translateY(-34cqh) scale(0.74);
+    transform: translateY(var(--dd-rise)) scale(0.8);
   }
-  82% {
+  84% {
     opacity: 1;
-    transform: translateY(-2cqh) scale(0.62);
+    transform: translateY(0) scale(0.72);
   }
-  88%,
+  87%,
   100% {
     opacity: 0;
-    transform: translateY(-2cqh) scale(0.62);
+    transform: translateY(0) scale(0.66);
   }
 }
 
 @keyframes dedupe-converge-left {
   0%,
-  70% {
+  72% {
     transform: translateX(0);
   }
-  82%,
+  86%,
   100% {
     transform: translateX(calc(100% + 10px));
   }
@@ -242,10 +287,10 @@
 
 @keyframes dedupe-converge-right {
   0%,
-  70% {
+  72% {
     transform: translateX(0);
   }
-  82%,
+  86%,
   100% {
     transform: translateX(calc(-100% - 10px));
   }
@@ -256,7 +301,7 @@
   3% {
     transform: translateY(0);
   }
-  13%,
+  12%,
   100% {
     transform: translateY(-100%);
   }
@@ -267,7 +312,7 @@
   6% {
     transform: translateY(0);
   }
-  16%,
+  15%,
   100% {
     transform: translateY(-100%);
   }
@@ -278,69 +323,88 @@
   9% {
     transform: translateY(0);
   }
-  19%,
+  18%,
   100% {
     transform: translateY(-100%);
   }
 }
 
-/* 33%: the close pair's evidence and its score. */
+/* The evidence and the decision share one group below the raised records; it
+   holds still through Match and Review, and slides away as the records
+   come back to the centre for the collapse. Its height includes the
+   not-yet-visible decision, so nothing moves when the stamp lands. */
+@keyframes dedupe-judgement {
+  0%,
+  72% {
+    transform: translateY(var(--dd-drop));
+  }
+  82%,
+  100% {
+    transform: translateY(calc(var(--dd-drop) + 24px));
+  }
+}
+
+/* 33%: the close pair's evidence and its score. It stays through Review, so
+   the decision is read against what it was decided on. */
 @keyframes dedupe-evidence {
   0%,
-  18% {
+  20% {
     opacity: 0;
-    transform: translateY(calc(12cqh + 18px));
+    transform: translateY(18px);
   }
   30%,
-  52% {
+  72% {
     opacity: 1;
-    transform: translateY(12cqh);
+    transform: translateY(0);
   }
-  60%,
+  80%,
   100% {
     opacity: 0;
-    transform: translateY(12cqh);
+    transform: translateY(0);
   }
 }
 
 @keyframes dedupe-bar {
   0%,
-  20% {
+  22% {
     transform: scaleX(0);
   }
-  31%,
+  33%,
   100% {
     transform: scaleX(var(--share));
   }
 }
 
-/* 67%: the decision a person made inside the band. */
+/* 67%: the decision a person made inside the band, stamped under the
+   evidence. */
 @keyframes dedupe-decision {
   0%,
-  56% {
+  54% {
     opacity: 0;
-    transform: translateY(8cqh) scale(1.12);
+    transform: scale(1.18);
   }
-  64%,
-  76% {
+  62%,
+  72% {
     opacity: 1;
-    transform: translateY(8cqh) scale(1);
+    transform: scale(1);
   }
-  84%,
+  80%,
   100% {
     opacity: 0;
-    transform: translateY(8cqh) scale(1);
+    transform: scale(1);
   }
 }
 
-/* 100%: one entity, every value with its source. */
+/* 100%: one entity, every value with its source, landing on the converged
+   records so the three visibly become one. The crossfade is kept short: a
+   frame parked inside it shows two half-transparent layers of text. */
 @keyframes dedupe-golden {
   0%,
-  86% {
+  85% {
     opacity: 0;
-    transform: translateY(16px) scale(0.96);
+    transform: translateY(10px) scale(0.9);
   }
-  94%,
+  90%,
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);

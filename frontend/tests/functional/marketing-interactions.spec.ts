@@ -40,10 +40,9 @@ test.describe("interactive marketing", () => {
       window.scrollTo({ top: 0, behavior: "instant" });
     });
     await expect(next).toBeHidden();
-    await page.goto("/");
-    await page.getByRole("link", { name: /Follow an audit/ }).click();
-    await expect(page).toHaveURL(/#audit$/);
-    await expect(page.getByTestId("marketing-audit")).toHaveAttribute("data-running", "true");
+    // A link straight to the audit arrives on its first step, ready to scroll.
+    await page.goto("/#audit");
+    await expect(page.getByTestId("marketing-audit")).toHaveAttribute("data-scene", "zone");
   });
 
   test("Pricing is in the main navigation and prices a record count", async ({ page }) => {
@@ -74,11 +73,9 @@ test.describe("interactive marketing", () => {
     const zoomInfoWire = `[data-source="source-${String(SOURCE_NAMES.indexOf("ZoomInfo"))}"]`;
     await expect(flow.locator(zoomInfoWire)).toHaveCount(1);
     // WebKit native selects ignore min-height; measure the actual touch target.
-    for (const id of ["#flow-dataset", "#usage-dataset"]) {
-      expect(
-        await page.locator(id).evaluate((el) => el.getBoundingClientRect().height),
-      ).toBeGreaterThanOrEqual(44);
-    }
+    expect(
+      await page.locator("#flow-dataset").evaluate((el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThanOrEqual(44);
     await page.locator("#flow-dataset").selectOption("1");
     await expect(flow.locator(zoomInfoWire)).toHaveCount(0);
     await page.locator("#flow-dataset").selectOption("0");
@@ -89,8 +86,9 @@ test.describe("interactive marketing", () => {
     await page.locator("#flow-volume").fill("100");
     await expect(page.locator("#usage-volume")).toHaveValue("100");
     await expect(page.getByTestId("marketing-usage")).toContainText("25,000,000");
-    await page.locator("#usage-dataset").selectOption("1");
-    await expect(page.locator("#flow-dataset")).toHaveValue("1");
+    // The usage section has no pickers of its own: it follows the flow's.
+    await expect(page.locator("#usage-dataset")).toHaveCount(0);
+    await page.locator("#flow-dataset").selectOption("1");
     await expect(page.getByTestId("usage-flow")).toContainText("Customers");
   });
 
@@ -183,12 +181,15 @@ test.describe("interactive marketing", () => {
     const estimate = page.getByTestId("usage-estimate").locator(".sr-only");
     await expect(tier).toHaveText("Standard");
     await expect(estimate).toHaveText("$1,875");
-    // A source moves nothing on the price: only the record count does.
-    await usage.getByRole("button", { name: /Shopify/ }).click();
-    await expect(usage.getByRole("button", { name: /Shopify/ })).toHaveAttribute(
+    // A source moves nothing on the price: only the record count does. The
+    // sources are picked once, in the flow, and the usage section follows.
+    const flow = page.getByTestId("marketing-flow");
+    await flow.getByRole("button", { name: /Shopify/ }).click();
+    await expect(flow.getByRole("button", { name: /Shopify/ })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    await expect(usage.locator(".story-usage-summary strong").nth(1)).toHaveText("5");
     await expect(estimate).toHaveText("$1,875");
     // Above the largest tier there is no list price.
     await page.locator("#usage-volume").fill("90");
@@ -226,8 +227,10 @@ test.describe("interactive marketing", () => {
     await expect(page.getByRole("button", { name: "Pause pipeline" })).toBeEnabled();
     const target = await page.locator("#flow").evaluate((node) => {
       const destination = node.getBoundingClientRect().top + scrollY - 64;
-      window.scrollTo({ top: destination * 0.65, behavior: "instant" });
-      return Math.round(destination * 0.65);
+      // Past the opening film's last beat, short of the flow.
+      const partial = Math.round(destination - window.innerHeight * 0.4);
+      window.scrollTo({ top: partial, behavior: "instant" });
+      return partial;
     });
     await page.waitForTimeout(800);
     expect(Math.abs((await page.evaluate(() => scrollY)) - target)).toBeLessThan(2);
@@ -528,30 +531,24 @@ test.describe("interactive marketing", () => {
     await expect(collapse).toHaveAttribute("data-playing", "true");
   });
 
-  test("the trail crosses section boundaries and every next step is reachable", async ({
+  // One way forward: the floating chapter button. The sections carry no
+  // in-page "Next" links of their own to compete with it.
+  test("the trail crosses section boundaries and the chapter button is the one way on", async ({
     page,
   }) => {
     await page.goto("/#flow");
     const bridges = page.getByTestId("trail-bridges");
     await expect(bridges.locator(".dz-flow-wire")).toHaveCount(5);
-    for (const [id, next] of [
-      ["flow", "dataset"],
-      ["dataset", "dedupe"],
-      ["dedupe", "egress"],
-      ["egress", "audit"],
-    ]) {
-      await page.locator(`#${id ?? ""} .story-next`).click();
-      await expect(page).toHaveURL(new RegExp(`#${next ?? ""}$`));
-      await expect
-        .poll(() =>
-          page
-            .locator(`#${next ?? ""}`)
-            .evaluate((e) => Math.abs(e.getBoundingClientRect().top - 64)),
-        )
-        .toBeLessThan(3);
-    }
-    await page.locator("#usage .story-next").click();
-    await expect(page).toHaveURL(/#questions$/);
+    await expect(page.getByRole("link", { name: /^Next \// })).toHaveCount(0);
+    const next = page.getByTestId("marketing-next-chapter");
+    await expect(next).toHaveAccessibleName("Next chapter: Dataset");
+    await next.click();
+    await expect
+      .poll(() =>
+        page.locator("#dataset").evaluate((e) => Math.abs(e.getBoundingClientRect().top - 64)),
+      )
+      .toBeLessThan(3);
+    await page.goto("/#questions");
     await page.getByTestId("marketing-faq").locator("summary").first().click();
     await expect(page.getByTestId("marketing-faq").locator("details").first()).toHaveAttribute(
       "open",
@@ -626,9 +623,12 @@ test.describe("interactive marketing", () => {
     expect(separation.y).toBeLessThan(1);
   });
 
+  // Where scrolling does not drive the audit (reduced motion), a clock plays it
+  // once the visitor asks; marketing-scenes.spec.ts covers the scrolled film.
   test("audit holds its clock while paused, waits for the call, and plays through", async ({
     page,
   }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     // Browsers can queue multiple entries for the same target in one callback.
     // Reproduce the shard-only failure: an old offscreen observation arrives
     // in the same batch as the current visible observation (and vice versa).
@@ -658,6 +658,7 @@ test.describe("interactive marketing", () => {
     });
     await page.goto("/#audit");
     const audit = page.getByTestId("marketing-audit");
+    await audit.getByRole("button", { name: "Walk through the audit" }).click();
     await expect(audit).toHaveAttribute("data-running", "true");
     await audit.getByRole("button", { name: "Pause audit" }).click();
     await expect(audit.getByRole("button", { name: "Resume audit" })).toBeVisible();
