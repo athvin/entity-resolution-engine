@@ -238,8 +238,14 @@ test.describe("marketing", () => {
   });
 
   test("landing closing cta visual baseline @visual", async ({ page }) => {
+    // Still, like the others: scrolling drives this section, so a moving one is
+    // caught wherever the capture happened to scroll to.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     await expect(page.getByTestId("marketing-cta")).toBeVisible();
+    await page.addStyleTag({
+      content: '[data-testid="marketing-header"] { visibility: hidden; }',
+    });
     await expect(page.getByTestId("marketing-cta")).toHaveScreenshot("marketing-cta.png");
   });
 });
