@@ -16,8 +16,43 @@ import time
 from deploy_freeze import capture_deployments
 
 
-def command(args):
-    return subprocess.check_output(args, text=True, timeout=660).strip()
+# Enough to see why a pod left, without burying the error in a busy cluster's events.
+EVENT_LIMIT = 40
+
+
+def command(args, timeout=660):
+    return subprocess.check_output(args, text=True, timeout=timeout).strip()
+
+
+def one_line(value):
+    """Cluster text on one line, so it can never start a workflow command."""
+    return ' '.join(str(value or '').split())
+
+
+def event_time(event):
+    return ((event.get('series') or {}).get('lastObservedTime') or event.get('lastTimestamp')
+            or event.get('eventTime') or event.get('metadata', {}).get('creationTimestamp') or '')
+
+
+def describe_pod(pod):
+    status, metadata = pod.get('status', {}), pod['metadata']
+    parts = [metadata['name'], f"ip={status.get('podIP')}", f"node={pod.get('spec', {}).get('nodeName')}",
+             f"phase={status.get('phase')}"]
+    if metadata.get('deletionTimestamp'):
+        parts.append(f"deleting since {metadata['deletionTimestamp']}")
+    for container in status.get('containerStatuses', []):
+        text = f"{container['name']}: ready={container.get('ready')} restarts={container.get('restartCount')}"
+        last = (container.get('lastState') or {}).get('terminated')
+        if last:
+            text += f" last exit={last.get('exitCode')} {last.get('reason')} at {last.get('finishedAt')}"
+        parts.append(text)
+    return one_line(' | '.join(parts))
+
+
+def describe_event(event):
+    involved = event.get('involvedObject', {})
+    return one_line(f"{event_time(event)} {involved.get('kind')}/{involved.get('name')} "
+                    f"{event.get('reason')}: {event.get('message')}")
 
 
 class Cutover:
@@ -33,6 +68,8 @@ class Cutover:
         self.live_customer = env.get('LIVE_CUSTOMER') == 'true'
         self.live_browser = env.get('LIVE_BROWSER') == 'true'
         self.frozen_deployments = {}
+        # The ALB's own explanation for each target that was not healthy when last read.
+        self.target_reasons = {}
         self.customer_probe = env.get('PUBLIC_CUSTOMER_PROBE_URL', '')
         self.url = env.get('PUBLIC_HEALTH_URL', '')
         if self.customer_group and (not self.group or not self.customer_probe.startswith('https://')):
@@ -78,8 +115,15 @@ class Cutover:
     def targets(self, group, port):
         response = json.loads(command(['aws', 'elbv2', 'describe-target-health',
                                        '--target-group-arn', group, '--output', 'json']))
-        return {t['Target']['Id']: t['TargetHealth']['State']
-                for t in response['TargetHealthDescriptions'] if t['Target']['Port'] == port}
+        states = {}
+        for t in response['TargetHealthDescriptions']:
+            if t['Target']['Port'] != port:
+                continue
+            ip, health = t['Target']['Id'], t['TargetHealth']
+            states[ip] = health['State']
+            self.target_reasons[port, ip] = one_line(
+                f"{health.get('Reason', '')} {health.get('Description', '')}")
+        return states
 
     def upgrade(self, active, overlap=False):
         e = self.env
@@ -176,14 +220,61 @@ class Cutover:
     def verify_public(self, ips):
         deadline = time.monotonic() + 180
         while True:
-            if any(states.get(ip) != 'healthy'
-                   for _, states, expected in self.health_checks(ips) for ip in expected):
-                raise RuntimeError('replacement ALB target lost health after cutover')
+            lost = [self.describe_target(port, ip, states.get(ip))
+                    for port, states, expected in self.health_checks(ips)
+                    for ip in sorted(expected) if states.get(ip) != 'healthy']
+            if lost:
+                raise RuntimeError('replacement ALB target lost health after cutover: ' + '; '.join(lost))
             self.public_ready()
             if time.monotonic() >= deadline:
                 print('public readiness stayed healthy for three minutes', flush=True)
                 return
             time.sleep(5)
+
+    def describe_target(self, port, ip, state):
+        if state is None:
+            return f'{ip}:{port} is no longer registered'
+        reason = self.target_reasons.get((port, ip))
+        return f'{ip}:{port} is {state}' + (f' ({reason})' if reason else '')
+
+    def diagnose(self):
+        """Print the replacement pods and what the cluster did to them (#2132).
+
+        A target leaves `healthy` when its pod fails and also when the pod is
+        moved, for example by node consolidation. Only the cluster's events
+        tell the two apart, and they expire within about an hour. This runs
+        after the rollback so it never delays one, and never raises.
+        """
+        prefix = f'web-api-{self.target}-'
+
+        def pods():
+            items = self.read('-n', self.namespace, 'get', 'pods')
+            return [describe_pod(p) for p in items if p['metadata']['name'].startswith(prefix)]
+
+        def recent(events, wanted):
+            chosen = sorted((e for e in events if wanted(e.get('involvedObject', {}))), key=event_time)
+            return [describe_event(e) for e in chosen[-EVENT_LIMIT:]]
+
+        def pod_events():
+            return recent(self.read('-n', self.namespace, 'get', 'events'),
+                          lambda o: str(o.get('name', '')).startswith(prefix))
+
+        def node_events():
+            return recent(self.read('get', 'events', '--all-namespaces'),
+                          lambda o: o.get('kind') in ('Node', 'NodeClaim'))
+
+        for title, lines in ((f'{self.target} pods', pods), (f'{self.target} pod events', pod_events),
+                             ('node events', node_events)):
+            print(f'::group::Cutover diagnostics: {title}', flush=True)
+            try:
+                print('\n'.join(lines()) or 'none', flush=True)
+            except Exception as error:
+                print(f'not available: {type(error).__name__}', flush=True)
+            print('::endgroup::', flush=True)
+
+    @staticmethod
+    def read(*args):
+        return json.loads(command(['kubectl', *args, '-o', 'json'], timeout=30))['items']
 
     def wait_for_deregistration(self, ips):
         deadline = time.monotonic() + 300
@@ -247,6 +338,7 @@ class Cutover:
             except Exception as rollback_error:
                 print(f'::error::rollback needs operator attention: {type(rollback_error).__name__}',
                       flush=True)
+            self.diagnose()
             raise
         print(f'traffic is verified on {self.target}; old targets stopped receiving new requests', flush=True)
         with Path(self.env['GITHUB_STEP_SUMMARY']).open('a') as summary:
