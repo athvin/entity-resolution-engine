@@ -22,7 +22,7 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/solutions",
-  title: "Solutions",
+  title: "Deduplication Solutions by Role and Industry",
   description:
     "How Salesforce admins, revenue operations, marketing and IT teams use DupeZero, by role and by industry, with the use cases each one starts from.",
 });

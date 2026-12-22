@@ -36,6 +36,13 @@
 export const CANONICAL_ORIGIN = "https://dupezero.com";
 
 /**
+ * Google Search Console's HTML-tag token, if that is how the site is verified.
+ * Verifying the domain with a DNS record is better, because it covers every
+ * hostname and needs no deploy; leave this null then. The token is public.
+ */
+export const GOOGLE_SITE_VERIFICATION: string | null = null;
+
+/**
  * Every path on the marketing surface.
  *
  * Single source of truth for the two consumers that would otherwise drift:
@@ -74,6 +81,12 @@ export const MARKETING_PATHS: readonly string[] = [
   "/resources/preparing-for-a-bulk-merge",
   "/resources/matching-rules-explained",
   "/blog",
+  "/blog/how-to-find-and-remove-duplicate-records-in-salesforce",
+  "/blog/how-to-merge-duplicate-contacts-and-accounts-in-salesforce",
+  "/blog/salesforce-duplicate-rules-vs-deduplication-software",
+  "/blog/how-to-clean-salesforce-data-before-a-crm-migration",
+  "/blog/best-salesforce-duplicate-management-tools",
+  "/blog/which-duplicates-should-a-person-decide",
   "/blog/estimating-what-duplicates-cost",
   "/blog/leads-contacts-and-the-person-in-between",
   "/blog/every-match-should-come-with-its-reasons",

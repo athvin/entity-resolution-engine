@@ -8,8 +8,21 @@
  */
 export interface ArticleSection {
   heading: string;
+  /** Paragraphs and points may carry links: `[label](/path)` (article-body.tsx). */
   paragraphs: readonly string[];
   points?: readonly string[];
+  /** H3 parts of a long section. */
+  subsections?: readonly {
+    heading: string;
+    paragraphs: readonly string[];
+    points?: readonly string[];
+  }[];
+  /** A comparison: each row starts with its row heading. */
+  table?: {
+    caption: string;
+    columns: readonly string[];
+    rows: readonly (readonly [string, ...string[]])[];
+  };
 }
 
 export interface Article {
@@ -64,6 +77,7 @@ export const ARTICLES: readonly Article[] = [
         paragraphs: [
           "Prevention slows the flow of new duplicates, but it cannot remove the ones already in the org, and it will never catch every near-match at the moment of entry. A clean-up removes the backlog but does not stop it returning.",
           "The teams that stay on top of duplicates do both: rules at the point of entry, and a regular pass over the whole org that compares every record with every likely match, with a person deciding the close calls.",
+          "For the clean-up half, see [how to find and remove duplicate records in Salesforce](/blog/how-to-find-and-remove-duplicate-records-in-salesforce), or how DupeZero approaches [Salesforce duplicate management](/solutions/roles/salesforce-admins).",
         ],
       },
     ],
@@ -111,6 +125,7 @@ export const ARTICLES: readonly Article[] = [
         heading: "Try it small, then plan the rest",
         paragraphs: [
           "Run a sample in a sandbox first, and check the result against your survivorship rules. Then tell the owners of the affected records what will change and when, and merge in batches you can check as you go.",
+          "If you are merging by hand, these are [the steps for Contacts and Accounts](/blog/how-to-merge-duplicate-contacts-and-accounts-in-salesforce).",
         ],
       },
     ],

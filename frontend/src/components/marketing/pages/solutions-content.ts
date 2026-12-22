@@ -18,6 +18,8 @@
  * tests/component/solutions-pages.test.tsx checks both directions.
  */
 
+import type { ArticleSection } from "./resources-content";
+
 export interface Help {
   title: string;
   body: string;
@@ -54,6 +56,11 @@ export interface Solution {
   title: string;
   lead: string;
   metaDescription: string;
+  /** The search title, where the menu label says too little. */
+  seoTitle?: string;
+  /** Longer copy after "How DupeZero helps", and further reading at the end. */
+  detail?: readonly ArticleSection[];
+  reading?: readonly { href: string; label: string }[];
   hurts: readonly string[];
   helps: readonly Help[];
   useCases: readonly { title: string; body: string }[];
@@ -81,10 +88,11 @@ export const ROLES: readonly Solution[] = [
   {
     slug: "salesforce-admins",
     name: "Salesforce admins",
-    title: "Clean up duplicates you can explain to anyone who asks.",
-    lead: "You own the org's data quality, and every merge you approve is one you may have to defend. DupeZero shows the evidence behind each match before anything is merged.",
+    title: "Salesforce Duplicate Management: Find, Review, and Resolve Duplicate Records",
+    lead: "You own the org's data quality, and every merge you approve is one you may have to defend. DupeZero finds duplicate Leads, Contacts and Accounts, and shows the evidence behind each match before anything is merged.",
+    seoTitle: "Salesforce Duplicate Management Software",
     metaDescription:
-      "How Salesforce admins use DupeZero to find duplicate Leads, Contacts and Accounts, review the evidence, and plan a merge they can defend.",
+      "Find duplicate Leads, Contacts and Accounts in Salesforce, review the evidence for each match, and merge them with a preview and an approval. Book a demo.",
     hurts: [
       "Entry-time duplicate rules miss the records that were already there, and the ones that only look alike.",
       "A bulk merge is hard to take back, so every uncertain pair has to be checked first.",
@@ -121,6 +129,79 @@ export const ROLES: readonly Solution[] = [
         title: "Plan a cleanup before a migration",
         body: "Resolve the duplicates in DupeZero first, review the close calls with the evidence in hand, and DupeZero writes the clean records back to your org.",
       },
+    ],
+    detail: [
+      {
+        heading: "Why Salesforce's own duplicate rules may not be enough",
+        paragraphs: [
+          "Salesforce's duplicate rules are worth switching on, and DupeZero is not a replacement for them. They check a record as it is saved. They do less for the duplicates already in your org, and they cannot see the customer records in your other systems.",
+        ],
+        points: [
+          "Duplicate jobs, which search existing records, are [limited to Performance and Unlimited editions](https://help.salesforce.com/s/articleView?language=en_US&type=5&id=duplicate_jobs_considerations.htm).",
+          "Some records skip the rules altogether, such as those made with [Quick Create](https://help.salesforce.com/s/articleView?language=en_US&type=5&id=sf.duplicate_rules_overview.htm).",
+          "The merge screen takes [three records at a time](https://help.salesforce.com/s/articleView?language=en_US&type=5&id=sales.contacts_merge_lex.htm).",
+          "For a fuller comparison, read [duplicate rules vs. dedicated software](/blog/salesforce-duplicate-rules-vs-deduplication-software).",
+        ],
+      },
+      {
+        heading: "From duplicate records to one you can trust",
+        paragraphs: ["The same path for every object, with a person in charge of the close calls."],
+        subsections: [
+          {
+            heading: "Find duplicate Leads, Contacts and Accounts",
+            paragraphs: [
+              "Leads and Contacts go into a people dataset, so a Lead that is already a Contact shows up. Accounts go into a company dataset, matched on names and website domains. [Values are cleaned first](/features/data-prep), so capitals, plus tags and legal suffixes do not hide a match, and scheduled pulls keep looking as new records arrive.",
+            ],
+          },
+          {
+            heading: "Review the close calls",
+            paragraphs: [
+              "You set the score above which pairs match without review, and the band that [waits for a person](/features/review). Reviewers see which fields agreed and which did not. If you turn AI on, it can recommend an answer, or decide only the pairs it is sure about.",
+            ],
+          },
+          {
+            heading: "Build the golden record",
+            paragraphs: [
+              "Choose, field by field, [which value survives](/features/golden-records): the most recent, the most complete, or the one from the system you trust most. Every value can be traced to the record it came from.",
+            ],
+          },
+          {
+            heading: "Merge in Salesforce, with approval",
+            paragraphs: [
+              "Merges are previewed, approved and then applied in your org, and only the fields you allow are changed. If someone edits a record after the preview, that merge is skipped. A duplicate Lead can be converted into its existing Contact.",
+              "Applied merges are kept in a journal and can be undone: the merged records come back, and changed fields are restored unless someone has edited them since. Related records that moved in the merge are not moved back, and a Lead conversion is final.",
+            ],
+          },
+        ],
+      },
+      {
+        heading: "Why admins choose this over a merge tool",
+        paragraphs: [
+          "A merge tool helps you combine records faster. DupeZero is an entity resolution platform: it works out who each record describes, in Salesforce and beyond it, and keeps the reasons.",
+        ],
+        points: [
+          "Evidence, not only a score. Anyone can see later why two customers were joined.",
+          "More than one system. Billing, support and marketing records are matched together with your org's.",
+          "Decisions that last. Say once that two records are different, and no later run asks again.",
+          "Priced by records. Connectors and users are included.",
+          "DupeZero does not suit everyone. We say where other products fit better in our [comparison of Salesforce duplicate management tools](/blog/best-salesforce-duplicate-management-tools).",
+        ],
+      },
+    ],
+    reading: [
+      {
+        href: "/blog/how-to-find-and-remove-duplicate-records-in-salesforce",
+        label: "How to find and remove duplicate records",
+      },
+      {
+        href: "/blog/how-to-merge-duplicate-contacts-and-accounts-in-salesforce",
+        label: "How to merge Contacts and Accounts",
+      },
+      {
+        href: "/blog/how-to-clean-salesforce-data-before-a-crm-migration",
+        label: "Cleaning data before a migration",
+      },
+      { href: "/resources/causes-of-salesforce-duplicates", label: "What causes duplicates" },
     ],
     note: CONNECT_NOTE,
     scene: {

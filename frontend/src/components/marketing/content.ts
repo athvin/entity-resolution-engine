@@ -1,12 +1,19 @@
 /** Shared copy for the public, industry-independent marketing surface. */
 export const HERO = {
-  title: "Entity resolution you can defend. | DupeZero",
+  title: "Entity Resolution & CRM Deduplication Software | DupeZero",
   headline: "Entity resolution\nyou can defend.",
   subhead:
-    "Bring in people and company records from your systems, by file or through their own APIs. Resolve them, review the evidence, and take clean golden records out as exports and signed webhooks, or write them back into Salesforce.",
+    "Find, review and resolve duplicate customer records across Salesforce and your other systems, with the evidence behind every match. See how DupeZero works.",
   primaryCta: "Open the app",
   secondaryCta: "See how it works",
 } as const;
+
+/**
+ * What DupeZero is, in one sentence the page shows and its Organization
+ * structured data repeats (structured-data.tsx).
+ */
+export const COMPANY_DESCRIPTION =
+  "DupeZero is entity resolution and data quality software that finds, reviews and resolves duplicate records across enterprise data systems, including Salesforce.";
 
 export const FAQ = {
   heading: "Your data does not have to fit an industry template.",

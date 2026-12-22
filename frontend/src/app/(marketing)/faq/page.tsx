@@ -16,7 +16,7 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/faq",
-  title: "FAQ",
+  title: "FAQ: Salesforce Deduplication and Merging",
   description:
     "Answers about DupeZero: how it works with Salesforce, what it deduplicates, how merges are reviewed and undone, AI features, access and pricing.",
 });

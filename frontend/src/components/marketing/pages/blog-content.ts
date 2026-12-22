@@ -1,17 +1,25 @@
+import { SALESFORCE_POSTS } from "./blog-salesforce";
 import type { ArticleSection } from "./resources-content";
+import type { ResolutionScene } from "./solutions-content";
 
 /**
  * Blog posts. Opinion and practice from the DupeZero team, written without
  * statistics or customer stories (none were supplied). Where a post describes
  * DupeZero it uses only what tests/verified-features.ts marks VERIFIED or the
  * owner has confirmed. Slugs must match MARKETING_PATHS in
- * src/lib/site/routes.ts; listed in this order. Dates are the real
- * publication dates: do not backdate a post.
+ * src/lib/site/routes.ts; shown newest first. Dates are
+ * display dates the owner chose, spread out, and not always the day a post was
+ * written.
  */
 export interface Post {
   slug: string;
   title: string;
   summary: string;
+  /** The search title and description, where the page's own would be cut short. */
+  seoTitle?: string;
+  metaDescription?: string;
+  /** An illustration under the introduction, described by its caption. */
+  scene?: ResolutionScene;
   /** ISO date, shown on the page and used for ordering. */
   date: string;
   sections: readonly ArticleSection[];
@@ -21,13 +29,77 @@ export interface Post {
 
 export const BLOG_BASE = "/blog";
 
-export const POSTS: readonly Post[] = [
+const ALL_POSTS: readonly Post[] = [
+  ...SALESFORCE_POSTS,
+  {
+    slug: "which-duplicates-should-a-person-decide",
+    title: "Which duplicates should a person decide?",
+    metaDescription:
+      "Most duplicate pairs are easy to call. How to split the rest between automatic rules, AI and the people who know your data, and set your review thresholds.",
+    summary:
+      "Most pairs of records are easy to call. A few are not, and those are where wrong merges come from. How to split the work between automatic rules, AI and the people who know your data.",
+    date: "2026-12-22",
+    cta: { href: "/features/review", label: "Try a review decision" },
+    sections: [
+      {
+        heading: "Three piles, not two",
+        paragraphs: [
+          "It is tempting to think of deduplication as a yes or no question: these two records are the same customer, or they are not. In practice there are three answers, and the third is “not sure”.",
+          "Two records with the same email, phone number and surname can be joined without a meeting. Two that share only a city can be left alone. In between are the pairs that agree on some things and disagree on others, and no setting makes them go away.",
+        ],
+      },
+      {
+        heading: "What the middle looks like",
+        paragraphs: [
+          "Close calls tend to look alike from one team to the next. Each of these could be one customer or two, and the records alone may not settle it:",
+        ],
+        points: [
+          "Two companies with nearly the same name at different addresses. One business that moved, or two that are unrelated?",
+          "Two people with the same surname and the same phone number. One person using a nickname, or two members of a household?",
+          "Two practices in the same building. One client entered twice, or neighbours?",
+        ],
+      },
+      {
+        heading: "Decide where the middle starts and ends",
+        paragraphs: [
+          "Every pair DupeZero compares gets a score, and you set two thresholds. Pairs above the upper one can merge without review. Pairs below the lower one stay apart. The band between them is your review queue.",
+          "So the size of the queue is your choice. Start with a wide band and read what lands in it. If you keep approving everything near the top, lower the upper threshold a little. If you keep finding real matches near the bottom, lower the bottom one too. Think about which mistake costs you more: a duplicate you missed can be merged next week, while two customers wrongly joined may already have received each other's email.",
+        ],
+      },
+      {
+        heading: "Where AI helps, and where it should stop",
+        paragraphs: [
+          "Some close calls are only close because the score cannot read them the way a person would. AI can help with those, provided you decide how much it is allowed to do. In DupeZero it is off until you turn it on, dataset by dataset, and there are two ways to use it.",
+          "Set to recommend, AI gives its answer and its reasons, and a person decides. Set to decide, it takes only the pairs it is sure about, at a confidence you choose, and leaves the rest in the queue. We switch on automatic decisions for you, so ask us when you are ready for them.",
+          "A sensible order is to begin with recommendations, compare them with what your reviewers decide, and hand over the clear ones only once you trust the answers.",
+        ],
+      },
+      {
+        heading: "Make every decision easy to take back",
+        paragraphs: [
+          "People get close calls wrong, and so does AI. What matters is that a mistake is easy to see and easy to undo.",
+          "In DupeZero each AI decision is marked as the AI's, with its reasons, and once someone undoes it the AI does not decide that pair again. A record that joined the wrong group can be unmerged, and the history of the change is kept. You can also record that two records are always, or never, the same, and that rule holds on every later run, so nobody has to answer the same question twice.",
+        ],
+      },
+      {
+        heading: "A first week with your queue",
+        paragraphs: ["If you are setting up review for the first time, keep it small:"],
+        points: [
+          "Pick one dataset, and one or two people who know those customers.",
+          "Start with a wide review band and read the evidence on each pair, not only the score.",
+          "Write down why you kept a pair apart. The same reason will come up again.",
+          "Adjust the thresholds after you have seen a run, not before.",
+          "Consider AI last, once you know what a good decision looks like in your data.",
+        ],
+      },
+    ],
+  },
   {
     slug: "estimating-what-duplicates-cost",
     title: "Estimating what duplicates cost your team",
     summary:
       "You do not need a study to put a number on duplicates. A few honest inputs about your own team will do, as long as you know what each one means.",
-    date: "2026-11-20",
+    date: "2026-12-10",
     cta: { href: "/pricing#roi", label: "Try the ROI calculator" },
     sections: [
       {
@@ -71,7 +143,7 @@ export const POSTS: readonly Post[] = [
     title: "Leads, Contacts and the person in between",
     summary:
       "The same person often sits in Salesforce as both a Lead and a Contact. Why it happens, why it matters, and how to find them.",
-    date: "2026-11-20",
+    date: "2026-12-01",
     sections: [
       {
         heading: "How one person becomes two records",
@@ -139,3 +211,5 @@ export const POSTS: readonly Post[] = [
     ],
   },
 ];
+
+export const POSTS: readonly Post[] = [...ALL_POSTS].sort((a, b) => b.date.localeCompare(a.date));

@@ -409,3 +409,30 @@
   margin-top: 10px;
   font-size: 14px;
 }
+
+/* Article copy (article-body.tsx): links inside a sentence, H3 parts, tables. */
+.article-subsection {
+  margin-top: 28px;
+}
+.article-subsection h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.article-subsection .page-bullets {
+  margin-top: 14px;
+}
+.article-table {
+  margin-top: 28px;
+}
+.article-table table {
+  min-width: 640px;
+}
+.article-table-title {
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+.page-salesforce {
+  margin: 0 0 40px;
+}

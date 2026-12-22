@@ -14,9 +14,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: BLOG_BASE,
-  title: "Blog",
+  title: "Blog: Salesforce Duplicates and Data Quality",
   description:
-    "Notes from the DupeZero team on duplicate records, matching you can explain, and keeping customer data clean.",
+    "Practical guides to finding, merging and preventing duplicate records in Salesforce, plus how we think about matching you can explain.",
 });
 
 export default function BlogPage() {
