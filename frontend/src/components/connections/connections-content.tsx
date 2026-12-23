@@ -40,7 +40,7 @@ export function DirectionBadges({ directions }: { directions: readonly string[] 
         <span
           key={direction}
           title={`${direction}: ${directionMeaning(direction)}`}
-          className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-wide uppercase"
+          className="bg-muted text-foreground rounded px-1.5 py-0.5 font-mono text-[11px] font-medium"
         >
           {directionLabel(direction)}
         </span>
@@ -104,9 +104,7 @@ export function ConnectionsContent({ org }: { org: string }) {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="connections-page">
       <Card data-testid="connections-list">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Connections
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Connections</CardTitle>
           <CardDescription>
             A connection is set up once for the organisation and attached to any dataset on its
             Pipeline: as a source it pulls from, a destination its results go to, or both.

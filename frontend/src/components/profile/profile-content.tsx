@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
+import { PillTabs } from "@/components/ui/pill-tabs";
 import type { ReceiptRow } from "@/components/sources/sources-content";
 import { bffFetch } from "@/lib/api/client";
 import { effectiveRole, useJob, useSession } from "@/lib/query/hooks";
@@ -20,7 +21,6 @@ import {
 } from "@/lib/query/profile";
 import { useRecordQuality } from "@/lib/query/quality";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
-import { cn } from "@/lib/utils";
 import { BlockingKeys } from "./blocking-keys";
 import { ColumnTable } from "./column-table";
 import { count, stamp } from "./format";
@@ -160,33 +160,23 @@ export function ProfileContent({ org }: { org: string }) {
   const subjectMeta = SUBJECTS.find((s) => s.id === subject);
 
   return (
-    <div className="flex flex-col gap-4 p-4 lg:gap-6 lg:p-6" data-testid="profile-content">
+    <div
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
+      data-testid="profile-content"
+    >
       <PageHeader
         title="Profile"
         description="What the data itself looks like, column by column."
       />
 
-      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Corpus stage">
-        {SUBJECTS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={subject === item.id}
-            onClick={() => {
-              setSubject(item.id);
-            }}
-            data-testid={`profile-subject-${item.id}`}
-            className={cn(
-              "rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
-              subject === item.id
-                ? "bg-brand-subtle text-foreground border-brand"
-                : "text-muted-foreground hover:bg-accent",
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <PillTabs
+          tabs={SUBJECTS}
+          value={subject}
+          onChange={setSubject}
+          label="Corpus stage"
+          testId={(id) => `profile-subject-${id}`}
+        />
         {subject === "raw" && sources.length > 0 && (
           <select
             aria-label="Source system"
@@ -224,9 +214,7 @@ export function ProfileContent({ org }: { org: string }) {
       {profile.data && !isProfiled(profile.data) && (
         <Card data-testid="profile-absent">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Not profiled yet
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Not profiled yet</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-4 pt-0 text-xs lg:p-6 lg:pt-0">
             {/* "Not computed", never "0%". A profile with no data must not
@@ -287,7 +275,7 @@ export function ProfileContent({ org }: { org: string }) {
           </Card>
 
           {profile.data.sampled && (
-            <p className="text-muted-foreground text-[11px]" data-testid="profile-sampled-notice">
+            <p className="text-muted-foreground text-xs" data-testid="profile-sampled-notice">
               Every figure below comes from a sample, so read it as approximate. The sample is
               deterministic — the same corpus and seed give the same numbers — but it is still a
               sample.
@@ -296,9 +284,7 @@ export function ProfileContent({ org }: { org: string }) {
 
           <Card data-testid="profile-findings-card">
             <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-              <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                Findings
-              </CardTitle>
+              <CardTitle className="text-sm font-semibold">Findings</CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
               <ProfileFindings findings={profile.data.findings} />
@@ -307,9 +293,7 @@ export function ProfileContent({ org }: { org: string }) {
 
           <Card data-testid="profile-narrative-card">
             <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-              <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                What this means together
-              </CardTitle>
+              <CardTitle className="text-sm font-semibold">What this means together</CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
               <ProfileNarrative
@@ -329,7 +313,7 @@ export function ProfileContent({ org }: { org: string }) {
 
           <Card data-testid="profile-blocking-card">
             <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-              <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+              <CardTitle className="text-sm font-semibold">
                 What each column would cost as a blocking key
               </CardTitle>
             </CardHeader>
@@ -354,9 +338,7 @@ export function ProfileContent({ org }: { org: string }) {
 
           <Card data-testid="profile-columns-card">
             <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-              <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                Columns
-              </CardTitle>
+              <CardTitle className="text-sm font-semibold">Columns</CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
               <ColumnTable columns={profile.data.columns} />
@@ -380,9 +362,7 @@ export function ProfileContent({ org }: { org: string }) {
           functional test caught. */}
       <Card data-testid="profile-quality-card">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Record quality — which rows to fix first
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Record quality</CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
           <RecordQuality quality={recordQuality.data} />
@@ -395,7 +375,7 @@ export function ProfileContent({ org }: { org: string }) {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-muted-foreground text-[11px] tracking-wide uppercase">{label}</span>
+      <span className="text-muted-foreground text-xs">{label}</span>
       <span className="tabular-nums">{value}</span>
     </div>
   );

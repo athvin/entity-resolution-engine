@@ -45,9 +45,7 @@ export function RunSteps({
   return (
     <Card data-testid="job-stages">
       <CardHeader className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1 p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Steps
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Steps</CardTitle>
         {replay.plan && replay.playing && (
           <span className="text-muted-foreground text-xs" data-testid="replay-status">
             Replaying the recorded {spanWords(replay.plan.recordedMs)} in{" "}
@@ -184,9 +182,7 @@ function StepPanel({
         </Button>
       </div>
       {guide.does && <p className="mt-2 max-w-prose text-sm">{guide.does}</p>}
-      <h4 className="text-muted-foreground mt-4 text-xs font-medium tracking-wide uppercase">
-        On this run
-      </h4>
+      <h4 className="text-muted-foreground mt-4 text-sm font-semibold">On this run</h4>
       {facts.length > 0 ? (
         <ul className="mt-1.5 flex max-w-prose flex-col gap-1 text-sm" data-testid="run-step-facts">
           {facts.map((line) => (

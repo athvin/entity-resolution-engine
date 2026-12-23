@@ -45,9 +45,7 @@ export function IntegrityPanel({ findings }: { findings: Finding[] }) {
         const Glyph = GLYPH[severity];
         return (
           <div key={severity} className="flex flex-col gap-1" data-testid={`integrity-${severity}`}>
-            <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-              {HEADING[severity]}
-            </span>
+            <span className="text-muted-foreground text-xs">{HEADING[severity]}</span>
             {rows.map((finding, index) => (
               <div
                 key={`${finding.column ?? ""}:${String(index)}`}

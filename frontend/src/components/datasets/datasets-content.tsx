@@ -81,7 +81,7 @@ export function DatasetsContent({ org }: { org: string }) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4" data-testid="datasets">
+    <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4" data-testid="datasets">
       <PageHeader
         title="Datasets"
         description="Each dataset is resolved on its own, with its own sources and rules."
@@ -127,7 +127,7 @@ export function DatasetsContent({ org }: { org: string }) {
           <CardContent className="overflow-x-auto p-0">
             <table className="w-full min-w-[44rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-2.5 font-medium">Dataset</th>
                   <th className="px-4 py-2.5 font-medium">Resolves</th>
                   <th className="px-4 py-2.5 font-medium">State</th>
@@ -161,7 +161,7 @@ export function DatasetsContent({ org }: { org: string }) {
                         </span>
                       </Link>
                     </td>
-                    <td className="text-muted-foreground px-4 py-3 text-xs tracking-wide uppercase">
+                    <td className="text-muted-foreground px-4 py-3 text-xs">
                       {dataset.entity_type}
                     </td>
                     <td className="px-4 py-3">

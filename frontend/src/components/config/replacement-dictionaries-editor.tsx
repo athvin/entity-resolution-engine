@@ -186,9 +186,7 @@ export function ReplacementDictionariesEditor({
   return (
     <Card data-testid="replacement-dictionaries-editor">
       <CardHeader className="p-4 pb-2 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Replacement dictionaries
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Replacement dictionaries</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 p-4 pt-2 lg:p-6 lg:pt-2">
         <p className="text-muted-foreground text-sm">

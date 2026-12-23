@@ -140,7 +140,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
   }
   if (query.isPending || !query.data) {
     return (
-      <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4">
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-40 w-full" />
         <Skeleton className="h-64 w-full" />
@@ -157,7 +157,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
 
   return (
     <div
-      className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="entity-view"
     >
       <div>
@@ -223,7 +223,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
 
       <Card data-testid="entity-golden">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+          <CardTitle className="text-sm font-semibold">
             Golden record — every value explains where it came from
           </CardTitle>
         </CardHeader>
@@ -323,9 +323,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
       {members.length > 1 && (
         <Card data-testid="entity-merge-editor">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Merge editor
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Merge editor</CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
             {/* F1. Only for a group: a single-member entity has nothing to
@@ -407,9 +405,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
 
       <Card data-testid="entity-members" data-tour="golden-record">
         <CardHeader className="flex-col items-start gap-2 space-y-0 p-4 pb-1 sm:flex-row sm:items-center sm:justify-between lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Members
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Members</CardTitle>
           {isSteward && members.length > 1 && (
             <div className="flex flex-wrap gap-2">
               <Button
@@ -624,7 +620,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
           )}
           <table className="w-full min-w-[28rem] text-sm">
             <thead>
-              <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+              <tr className="text-muted-foreground border-b text-left text-xs">
                 {isSteward && members.length > 1 && <th className="w-8 py-1.5" />}
                 <th className="py-1.5 pr-4 font-medium">Source</th>
                 <th className="py-1.5 pr-4 font-medium">Record id</th>
@@ -776,9 +772,7 @@ export function EntityView({ org, entityId }: { org: string; entityId: string })
 
       <Card data-testid="entity-timeline">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            History
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">History</CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
           {events.length === 0 ? (

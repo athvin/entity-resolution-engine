@@ -34,7 +34,8 @@
    * 3:1 a focus indicator needs. */
   --ring: oklch(0.581 0.229 263.9);
   /* Colour, as of the client-facing redesign (design doc §3.3). One accent and
-   * three states, and nothing else: no categorical palette, no tinted cards.
+   * three states, and nothing else: no categorical palette. The one tinted
+   * surface is `.feature-panel`, in the brand hue, at most once per screen.
    *
    * `--brand` is the logo's #2F6BFF, for marks, bars and focus light only: it
    * sits at the AA edge on white, so text and filled controls take
@@ -357,6 +358,49 @@
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* The one lit surface: brand blue falling away into near-black, the same in
+ * both themes (the element carries `.dark`, so its children take the dark
+ * tokens). Its muted ink is lifted above the page's 0.708 because the ground
+ * behind it reaches 0.36 lightness in the lit corner, and the frosted card
+ * lightens that again: 0.86 keeps it above 4.5:1 there. */
+/* Unlayered, like `.dark` itself: inside a layer these would lose to it. */
+.dark.feature-panel {
+  --muted-foreground: oklch(0.86 0.02 266);
+  --brand-ink: oklch(0.8 0.1 266.3);
+  --border: oklch(1 0 0 / 14%);
+  background:
+    radial-gradient(
+      ellipse 75% 110% at 0% 100%,
+      oklch(0.36 0.165 264) 0%,
+      oklch(0.36 0.165 264 / 0%) 100%
+    ),
+    radial-gradient(
+      ellipse 50% 70% at 100% 0%,
+      oklch(0.27 0.09 266) 0%,
+      oklch(0.27 0.09 266 / 0%) 100%
+    ),
+    oklch(0.17 0.035 268);
+}
+.feature-panel-card {
+  background: oklch(1 0 0 / 9%);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 9%);
+}
+/* A faint brand light at the top of the dark app, so the panels sit on a
+ * ground rather than on flat black. Light mode stays plain paper. */
+.dark .app-ground {
+  background: radial-gradient(
+    ellipse 60rem 26rem at 70% 0,
+    oklch(0.215 0.05 266) 0%,
+    transparent 100%
+  );
+}
+
+/* Softer corners inside the app, so fields and menus sit with the pill
+ * controls and the rounded panels. The marketing pages keep the base radius. */
+.app-ground {
+  --radius: 0.875rem;
 }
 
 @layer base {

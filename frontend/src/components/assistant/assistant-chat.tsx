@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ChevronDown, Send, Sparkles, Wrench } from "lucide-react";
+import { ChevronDown, Send, Wrench } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -147,12 +147,7 @@ export function AssistantChat({ org }: { org: string }) {
       data-testid="assistant-page"
     >
       <PageHeader
-        title={
-          <span className="flex items-center gap-2">
-            <Sparkles className="size-5" />
-            Assistant
-          </span>
-        }
+        title="Assistant"
         description="Ask questions about your data in plain language."
       />
 

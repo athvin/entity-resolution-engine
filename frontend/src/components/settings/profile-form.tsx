@@ -29,9 +29,7 @@ export function ProfileForm() {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="profile-page">
       <Card data-testid="profile-identity">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            You
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">You</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-1 p-4 pt-2 text-sm lg:p-6 lg:pt-2">
           <div className="font-medium">{user?.displayName ?? "—"}</div>
@@ -53,9 +51,7 @@ export function ProfileForm() {
 
       <Card data-testid="password-card">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Change password
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Change password</CardTitle>
         </CardHeader>
         <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
           <form

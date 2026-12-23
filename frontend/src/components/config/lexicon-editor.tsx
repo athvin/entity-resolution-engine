@@ -86,7 +86,7 @@ export function LexiconEditor({ org }: { org: string }) {
   return (
     <Card data-testid="lexicon-editor">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+        <CardTitle className="text-sm font-semibold">
           Nickname lexicon — name synonyms used in matching
         </CardTitle>
       </CardHeader>

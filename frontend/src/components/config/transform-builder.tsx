@@ -307,7 +307,7 @@ export function TransformBuilder({
   return (
     <Card id="transform-builder" data-testid="transform-builder">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+        <CardTitle className="text-sm font-semibold">
           Cleanup rules — try them on your raw data
         </CardTitle>
       </CardHeader>
@@ -412,7 +412,7 @@ export function TransformBuilder({
         )}
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+          <span className="text-muted-foreground text-xs">
             Rules for {attributeLabel(current)}, applied in order before standardization
           </span>
           {rules.length === 0 ? (

@@ -4,7 +4,6 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toaster";
 import {
   DEFAULT_MASTER_ELECTION_POLICY,
@@ -64,50 +63,50 @@ export function PreMergeReport({ org }: { org: string }) {
   }
 
   return (
-    <Card data-testid="pre-merge-report">
-      <CardContent className="flex flex-col gap-3 p-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-sm font-semibold">Pre-merge report</h2>
-          <p className="text-muted-foreground text-sm">
-            Every group the engine would merge, the record it keeps as master, and the golden values
-            that survive — as CSV, before anything is applied.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground text-xs">Keep as master</span>
-            <select
-              value={policy}
-              onChange={(event) => {
-                setPolicy(event.target.value as MasterElectionPolicy);
-              }}
-              className="border-input bg-background h-9 rounded-md border px-2 text-sm"
-              data-testid="master-policy"
-            >
-              {MASTER_ELECTION_POLICIES.map((entry) => (
-                <option key={entry} value={entry}>
-                  {policyLabel(entry)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button
-            onClick={() => {
-              void download();
-            }}
-            disabled={pending}
-            className="h-9"
-            data-testid="download-pre-merge"
-          >
-            <Download className="size-4" />
-            {pending ? "Building…" : "Download CSV"}
-          </Button>
-        </div>
-        <p className="text-muted-foreground text-xs" data-testid="master-policy-copy">
-          Master = {POLICY_COPY[policy]}. Changing this changes the report only — no rebuild, and
-          nothing is written to the lake.
+    <section
+      data-testid="pre-merge-report"
+      className="flex flex-col gap-3 p-4 lg:flex-row lg:items-end lg:gap-8 lg:px-6"
+    >
+      <div className="flex flex-1 flex-col gap-1">
+        <h2 className="text-sm font-semibold">Pre-merge report</h2>
+        <p className="text-muted-foreground text-sm">
+          Every group that would merge, the record it keeps, and the values that survive.
         </p>
-      </CardContent>
-    </Card>
+        <p className="text-muted-foreground text-xs" data-testid="master-policy-copy">
+          Master = {POLICY_COPY[policy]}. This changes the report only.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground text-xs">Keep as master</span>
+          <select
+            value={policy}
+            onChange={(event) => {
+              setPolicy(event.target.value as MasterElectionPolicy);
+            }}
+            className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+            data-testid="master-policy"
+          >
+            {MASTER_ELECTION_POLICIES.map((entry) => (
+              <option key={entry} value={entry}>
+                {policyLabel(entry)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          variant="outline"
+          onClick={() => {
+            void download();
+          }}
+          disabled={pending}
+          className="h-9"
+          data-testid="download-pre-merge"
+        >
+          <Download className="size-4" />
+          {pending ? "Building…" : "Download CSV"}
+        </Button>
+      </div>
+    </section>
   );
 }

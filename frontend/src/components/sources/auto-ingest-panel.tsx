@@ -30,9 +30,7 @@ export function AutoIngestPanel({ org, sources }: { org: string; sources: readon
   return (
     <Card data-testid="auto-ingest">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Auto-ingest — drop a file, no upload
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Automatic imports</CardTitle>
         <CardDescription>
           The dispatcher checks each source&apos;s folder about once a minute and imports the newest
           CSV it has not read. Replacing a file in place counts as new.
@@ -50,7 +48,7 @@ export function AutoIngestPanel({ org, sources }: { org: string; sources: readon
           <div className="overflow-x-auto">
             <table className="w-full min-w-[32rem] text-sm" data-testid="auto-ingest-table">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="py-1.5 pr-4 font-medium">Source</th>
                   <th className="py-1.5 pr-4 font-medium">Drop files here</th>
                   <th className="py-1.5 pr-4 font-medium">Last read</th>

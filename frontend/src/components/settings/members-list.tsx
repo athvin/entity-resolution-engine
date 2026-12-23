@@ -46,9 +46,7 @@ export function MembersList({ org }: { org: string }) {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="members-page">
       <Card data-testid="members-table" data-tour="members-table">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Members
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Members</CardTitle>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
           {query.isPending ? (
@@ -56,7 +54,7 @@ export function MembersList({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[34rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-2.5 font-medium">Person</th>
                   <th className="px-4 py-2.5 font-medium">Role</th>
                   <th className="px-4 py-2.5 font-medium">Joined</th>
@@ -131,9 +129,7 @@ export function MembersList({ org }: { org: string }) {
       {(query.data?.invites ?? []).length > 0 && (
         <Card data-testid="pending-invites">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Pending invitations
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Pending invitations</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 p-4 pt-2 text-sm lg:p-6 lg:pt-2">
             {(query.data?.invites ?? []).map((pending) => (
@@ -153,9 +149,7 @@ export function MembersList({ org }: { org: string }) {
       {isAdmin && (
         <Card data-testid="invite-card">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Invite someone
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Invite someone</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 p-4 pt-2 lg:p-6 lg:pt-2">
             <form
