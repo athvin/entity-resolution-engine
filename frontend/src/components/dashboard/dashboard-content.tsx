@@ -31,7 +31,7 @@ import {
   useRecordUsage,
   type RecordUsage,
 } from "@/lib/query/record-usage";
-import { JobRail } from "@/components/runs/pipeline-rail";
+import { JobRail, RAIL_OWN_LINE } from "@/components/runs/pipeline-rail";
 import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
 import { ContinueTourCard, useFounderTourUnfinished } from "@/components/tour/continue-tour";
@@ -652,11 +652,11 @@ export function DashboardContent({ org }: { org: string }) {
               className={cn(activeJobSeen > 0 && "animate-rise-in")}
               data-testid="active-job-strip"
             >
-              <CardContent className="flex items-center gap-3 p-4 text-sm">
+              <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
                 <span className="font-medium" title={activeJob.kind}>
                   {jobKindLabel(activeJob.kind)}
                 </span>
-                <JobRail org={org} ds={ds} job={activeJob} />
+                <JobRail org={org} ds={ds} job={activeJob} className={RAIL_OWN_LINE} />
                 <span className="text-muted-foreground ml-auto shrink-0 text-xs">Watch</span>
               </CardContent>
             </Card>

@@ -20,6 +20,26 @@ test.describe("runs monitor", () => {
     await expect(page.getByTestId("runs-table")).toContainText("148");
   });
 
+  test("the active job's progress never runs under its Watch label", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await login(page, USERS.viewer);
+    for (const [path, strip] of [
+      ["runs", "active-job-link"],
+      ["dashboard", "active-job-strip-link"],
+    ] as const) {
+      await page.goto(`/${ORG}/${DS}/${path}`);
+      const link = page.getByTestId(strip);
+      // The marks themselves: they never shrink, so they are what overlapped.
+      const marks = link.getByTestId("compact-rail").locator("> span").first();
+      await expect(marks).toBeVisible();
+      const rail = await marks.boundingBox();
+      const watch = await link.getByText("Watch", { exact: true }).boundingBox();
+      if (!rail || !watch) throw new Error(`nothing to measure on ${path}`);
+      const apart = watch.x >= rail.x + rail.width || watch.y + watch.height <= rail.y;
+      expect(apart, `${path}: Watch overlaps the progress marks`).toBe(true);
+    }
+  });
+
   test("job detail shows the stage state and the failure disposition", async ({ page }) => {
     await login(page, USERS.steward);
     await page.goto(`/${ORG}/${DS}/runs/${FAILED_JOB}`);
