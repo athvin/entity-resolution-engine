@@ -111,10 +111,10 @@ function Summary({ text }: { text: string }) {
   return (
     // One line, truncated, so its height is the same whatever it says. It
     // moves without fading, because it is muted text (motion.md, Trap 3).
-    <p className="text-muted-foreground min-h-5 truncate text-sm" role="status" title={text}>
+    <p className="text-muted-foreground min-h-5 text-sm" role="status" title={text}>
       <span
         key={seen}
-        className={cn("inline-block", seen > 0 && "animate-rise-in")}
+        className={cn("block truncate", seen > 0 && "animate-rise-in")}
         data-testid="rail-summary"
       >
         {text}
@@ -251,10 +251,21 @@ export function PipelineRail({
  * The compact rail, for the strips that point at a run: one small mark per
  * task and the summary beside them. Never vertical; seven marks fit a phone.
  */
-export function CompactRail({ tasks, jobState }: { tasks: readonly TaskRow[]; jobState: string }) {
+export function CompactRail({
+  tasks,
+  jobState,
+  className,
+}: {
+  tasks: readonly TaskRow[];
+  jobState: string;
+  className?: string | undefined;
+}) {
   const list = stations(tasks);
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-3" data-testid="compact-rail">
+    <span
+      className={cn("flex min-w-0 flex-1 items-center gap-3", className)}
+      data-testid="compact-rail"
+    >
       {list.length > 0 && (
         <span className="flex shrink-0 items-center" aria-hidden="true">
           {list.map((station, index) => (
@@ -292,6 +303,12 @@ function CompactMark({ station, first }: { station: Station; first: boolean }) {
   );
 }
 
+/**
+ * For a strip that also carries a name and "Watch": the marks never shrink, so
+ * on a phone the rail takes a line of its own instead of running under them.
+ */
+export const RAIL_OWN_LINE = "max-sm:order-last max-sm:basis-full";
+
 const ACTIVE_JOB = new Set(["queued", "dispatching", "running", "retrying", "canceling"]);
 
 /**
@@ -304,12 +321,14 @@ export function JobRail({
   org,
   ds,
   job,
+  className,
 }: {
   org: string;
   ds: string;
   job: Pick<JobRow, "id" | "state">;
+  className?: string | undefined;
 }) {
   const tasks = useJobTasks(org, ds, job.id, ACTIVE_JOB.has(job.state));
-  if (tasks.isPending) return <span className="min-h-5 min-w-0 flex-1" />;
-  return <CompactRail tasks={tasks.data ?? []} jobState={job.state} />;
+  if (tasks.isPending) return <span className={cn("min-h-5 min-w-0 flex-1", className)} />;
+  return <CompactRail tasks={tasks.data ?? []} jobState={job.state} className={className} />;
 }

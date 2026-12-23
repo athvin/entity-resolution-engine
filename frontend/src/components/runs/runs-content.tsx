@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { effectiveRole, useJobs, useRuns, useSession, type RunRow } from "@/lib/query/hooks";
 import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { useSubmitJob } from "@/lib/query/steward";
-import { JobRail } from "./pipeline-rail";
+import { JobRail, RAIL_OWN_LINE } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
 import { useConfigSegments } from "@/lib/query/blocking";
 import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
@@ -186,8 +186,8 @@ export function RunsContent({ org }: { org: string }) {
                   {jobKindLabel(activeJob.kind)}
                 </span>
                 <StateChip state={activeJob.state} />
-                <JobRail org={org} ds={ds} job={activeJob} />
-                <span className="text-muted-foreground text-xs">Watch</span>
+                <JobRail org={org} ds={ds} job={activeJob} className={RAIL_OWN_LINE} />
+                <span className="text-muted-foreground ml-auto shrink-0 text-xs">Watch</span>
               </CardContent>
             </Card>
           </RunMorph>

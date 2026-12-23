@@ -127,6 +127,7 @@ export function MassEditPanel({ org, q }: { org: string; q: string }) {
       <Button
         variant="outline"
         size="sm"
+        className="self-start"
         onClick={() => {
           setOpen(true);
         }}
