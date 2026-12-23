@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { openPasswordForm } from "./helpers";
+import { DS, login, openPasswordForm, ORG, USERS } from "./helpers";
 
 test.describe("login screen", () => {
   // `/` is the public landing page now, so the invariant this protects moved
@@ -31,6 +31,31 @@ test.describe("login screen", () => {
     await expect(page.getByLabel("Email")).toBeVisible();
     await expect(page.getByLabel("Password")).toBeVisible();
     await expect(page.getByTestId("login-submit")).toBeVisible();
+  });
+
+  // One click from the always-dark website, so never a white page between them.
+  test("the account pages are dark whatever the visitor's theme", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/login");
+    await expect(page.getByTestId("login-card")).toBeVisible();
+    await expect(page.locator("html")).toHaveClass("dark");
+
+    await page.evaluate(() => {
+      localStorage.setItem("theme", "light");
+    });
+    await page.reload();
+    await expect(page.getByTestId("login-card")).toBeVisible();
+    await expect(page.locator("html")).toHaveClass("dark");
+
+    for (const path of ["/reset", "/reset/not-a-token", "/invite/not-a-token"]) {
+      await page.goto(path);
+      await expect(page.locator("html"), path).toHaveClass("dark");
+    }
+
+    // The visitor's own choice is untouched, and applies again once signed in.
+    await login(page, USERS.steward);
+    await page.goto(`/${ORG}/${DS}/dashboard`);
+    await expect(page.locator("html")).toHaveClass("light");
   });
 
   test("the logo goes back to the website's home page", async ({ page }) => {
