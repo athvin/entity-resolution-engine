@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
+import { PillTabs } from "@/components/ui/pill-tabs";
 import { effectiveRole, useSession } from "@/lib/query/hooks";
 import {
   useApplyApproved,
@@ -124,28 +125,16 @@ export function WritebackContent({ org }: { org: string }) {
         title="Writeback"
         description="Changes waiting to go back into Salesforce, and what was already sent."
         tabs={
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Preview status">
-            {STATUSES.map((entry) => (
-              <button
-                key={entry.id || "all"}
-                role="tab"
-                aria-selected={status === entry.id}
-                onClick={() => {
-                  setStatus(entry.id);
-                  setChecked(new Set());
-                }}
-                className={cn(
-                  "min-h-11 rounded-md px-3 py-1.5 text-sm font-medium",
-                  status === entry.id
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/50",
-                )}
-                data-testid={`writeback-tab-${entry.id || "all"}`}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
+          <PillTabs
+            tabs={STATUSES}
+            value={status}
+            onChange={(id) => {
+              setStatus(id);
+              setChecked(new Set());
+            }}
+            label="Preview status"
+            testId={(id) => `writeback-tab-${id || "all"}`}
+          />
         }
         actions={
           <>

@@ -75,7 +75,7 @@ export function AppShell({ org, user, memberships, impersonation, tours, childre
   const shell = (
     // `data-app-shell` is the hook `globals.css` keys the fixed-bar scroll
     // padding off — those bars exist only inside this shell.
-    <div className="flex min-h-dvh flex-col" data-app-shell>
+    <div className="app-ground flex min-h-dvh flex-col" data-app-shell>
       {impersonation && <ImpersonationBanner impersonation={impersonation} />}
       <TopBar
         org={org}

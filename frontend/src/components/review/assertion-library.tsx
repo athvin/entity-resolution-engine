@@ -81,7 +81,7 @@ export function AssertionLibrary({ org, isSteward }: { org: string; isSteward: b
           <CardContent className="overflow-x-auto p-0">
             <table className="w-full min-w-[40rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-2.5 font-medium">Kind</th>
                   <th className="px-4 py-2.5 font-medium">Pair</th>
                   <th className="px-4 py-2.5 font-medium">By</th>

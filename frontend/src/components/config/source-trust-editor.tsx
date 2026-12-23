@@ -26,9 +26,7 @@ export function SourceTrustEditor({
   if (order.length < 2) return null;
   return (
     <div className="flex flex-col gap-1.5" data-testid="source-trust-editor">
-      <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-        Source trust — most trusted first
-      </span>
+      <span className="text-muted-foreground text-xs">Source trust — most trusted first</span>
       <ol className="flex flex-col gap-1">
         {order.map((source, index) => (
           <li

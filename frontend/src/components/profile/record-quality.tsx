@@ -50,7 +50,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
 
   return (
     <div className="flex flex-col gap-4" data-testid="record-quality">
-      <p className="text-muted-foreground text-[11px]">
+      <p className="text-muted-foreground text-xs">
         Scored once per dataset by the pipeline, so these do not change with the corpus selected
         above. {count(quality.scored)} records scored; mean {score(quality.mean_score)}, range{" "}
         {score(quality.min_score)}–{score(quality.max_score)}.
@@ -65,9 +65,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
           ] as const
         ).map(([label, value, range]) => (
           <div key={label} className="flex flex-col gap-1">
-            <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-              {label}
-            </span>
+            <span className="text-muted-foreground text-xs">{label}</span>
             <span className="tabular-nums">
               {count(value)}
               {/* The share beside the count, because a bucket count alone
@@ -85,9 +83,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
       </div>
 
       <div className="flex flex-col gap-1" data-testid="record-quality-dimensions">
-        <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-          Where the score comes from
-        </span>
+        <span className="text-muted-foreground text-xs">Where the score comes from</span>
         {(
           [
             ["Completeness", quality.dimensions.completeness],
@@ -99,7 +95,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
             <span>{label}</span>
             <span className="bg-muted h-1.5 overflow-hidden rounded-full">
               <span
-                className="bg-brand block h-full rounded-full"
+                className="bg-foreground/60 block h-full rounded-full"
                 style={{ width: `${String(value === null ? 0 : Math.round(value))}%` }}
               />
             </span>
@@ -110,9 +106,7 @@ export function RecordQuality({ quality }: { quality: Quality | undefined }) {
 
       {quality.worst.length > 0 && (
         <div className="overflow-x-auto" data-testid="record-quality-worst">
-          <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-            Worst records — start here
-          </span>
+          <span className="text-muted-foreground text-xs">Worst records</span>
           <table className="mt-1 w-full min-w-[28rem] text-xs">
             <thead>
               <tr className="text-muted-foreground border-b text-left">

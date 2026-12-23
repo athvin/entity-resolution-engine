@@ -19,7 +19,7 @@ test.describe("sources & imports", () => {
     const receipts = page.getByTestId("receipts");
     await expect(receipts).toContainText("webforms");
     await expect(receipts).toContainText("12"); // new
-    await expect(receipts).toContainText("identical delivery, not a failure");
+    await expect(receipts).toContainText("same file as before");
     // Newest delivery first. This route used to forward to
     // `/v1/orgs/{org}/imports`, a FORWARD keyset cursor, so `?limit=20` served
     // the OLDEST 20 receipts — past 20 ingest batches a tenant could never see
@@ -117,7 +117,11 @@ test.describe("sources & imports", () => {
   test("viewers get a read-only sources page", async ({ page }) => {
     await login(page, USERS.viewer);
     await page.goto(`/${ORG}/${DS}/sources`);
-    await expect(page.getByTestId("source-crm")).toContainText("importing needs the steward role");
+    await expect(page.getByTestId("source-crm")).toBeVisible();
+    // Said once for the whole list, not on every source.
+    await expect(page.getByTestId("sources-page")).toContainText(
+      "importing needs the steward role",
+    );
     await expect(page.getByTestId("source-crm-upload")).toHaveCount(0);
     await expect(page.getByTestId("source-crm-analyse")).toHaveCount(0);
   });

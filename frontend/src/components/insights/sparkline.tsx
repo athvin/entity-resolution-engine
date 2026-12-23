@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+
 /**
  * A trend as a row of bars, oldest on the left.
  *
@@ -21,11 +23,13 @@ export function Sparkline({
   points,
   label,
   testId,
+  className,
 }: {
   /** Oldest-last, as the server pages it; reversed here so time reads left to right. */
   points: (number | null)[];
   label: string;
   testId: string;
+  className?: string;
 }) {
   const chronological = [...points].reverse();
   const known = chronological.filter((p): p is number => p !== null);
@@ -39,7 +43,12 @@ export function Sparkline({
   const max = Math.max(...known, Number.EPSILON);
 
   return (
-    <div className="flex h-8 items-end gap-px" role="img" aria-label={label} data-testid={testId}>
+    <div
+      className={cn("flex h-8 items-end gap-1", className)}
+      role="img"
+      aria-label={label}
+      data-testid={testId}
+    >
       {chronological.map((point, i) => {
         if (point === null) {
           return (
@@ -55,7 +64,11 @@ export function Sparkline({
         return (
           <span
             key={i}
-            className="bg-brand h-(--bar-h) flex-1 rounded-t-[1px]"
+            className={cn(
+              "h-(--bar-h) flex-1 rounded-t-sm",
+              // The newest run is the figure beside it; the rest are its past.
+              i === chronological.length - 1 ? "bg-brand" : "bg-foreground/20",
+            )}
             style={{ "--bar-h": `${String(share)}%` } as React.CSSProperties}
             data-testid={`${testId}-bar-${String(i)}`}
           />

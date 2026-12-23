@@ -60,12 +60,9 @@ export function RunCost({ org }: { org: string }) {
   return (
     <Card data-testid="run-cost">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          What a run would cost
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">What a run would cost</CardTitle>
         <CardDescription>
-          Counted from the model the next run will actually use, not from the config — asking the
-          config would estimate a run nobody is going to perform.
+          An estimate for the next run, using the model it will run with.
         </CardDescription>
       </CardHeader>
       <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
@@ -104,19 +101,19 @@ export function RunCost({ org }: { org: string }) {
             </p>
             <div className="flex flex-wrap gap-6">
               <div>
-                <p className="text-muted-foreground text-xs uppercase">Pairs to score</p>
+                <p className="text-muted-foreground text-xs">Pairs to score</p>
                 <p className="text-lg font-semibold tabular-nums" data-testid="run-cost-candidate">
                   {count(estimate.data.candidate_pairs)}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs uppercase">Without blocking</p>
+                <p className="text-muted-foreground text-xs">Without blocking</p>
                 <p className="text-muted-foreground text-lg tabular-nums">
                   {count(estimate.data.total_possible_pairs)}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs uppercase">Avoided</p>
+                <p className="text-muted-foreground text-xs">Avoided</p>
                 <p className="text-lg font-semibold tabular-nums" data-testid="run-cost-avoided">
                   {avoided(estimate.data.candidate_pairs, estimate.data.total_possible_pairs)}
                 </p>
@@ -126,7 +123,7 @@ export function RunCost({ org }: { org: string }) {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[32rem] text-sm">
                 <thead>
-                  <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                  <tr className="text-muted-foreground border-b text-left text-xs">
                     <th className="py-1.5 pr-4 font-medium">Blocking rule</th>
                     <th className="py-1.5 pr-4 font-medium">Adds</th>
                     <th className="w-1/4 py-1.5 pr-4 font-medium">
@@ -191,7 +188,7 @@ export function RunCost({ org }: { org: string }) {
 
             {estimate.data.largest_blocks.length > 0 && (
               <div data-testid="run-cost-blocks">
-                <p className="text-muted-foreground pb-1 text-xs uppercase">Largest blocks</p>
+                <p className="text-muted-foreground pb-1 text-xs">Largest blocks</p>
                 <ul className="flex flex-col gap-1 text-sm">
                   {estimate.data.largest_blocks.map((block) => (
                     <li

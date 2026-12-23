@@ -76,7 +76,7 @@ export function SchedulesContent({ org }: { org: string }) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="schedules-page"
     >
       <PageHeader title="Schedules" description="When updates run on their own." />
@@ -93,7 +93,7 @@ export function SchedulesContent({ org }: { org: string }) {
             ) : (
               <table className="w-full min-w-[40rem] text-sm">
                 <thead>
-                  <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                  <tr className="text-muted-foreground border-b text-left text-xs">
                     <th className="px-4 py-2.5 font-medium">Kind</th>
                     <th className="px-4 py-2.5 font-medium">When</th>
                     <th className="px-4 py-2.5 font-medium">Origin</th>
@@ -220,9 +220,7 @@ export function SchedulesContent({ org }: { org: string }) {
       {isAdmin && (
         <Card data-testid="new-schedule">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              New schedule
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">New schedule</CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
             <form

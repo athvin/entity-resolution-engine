@@ -45,9 +45,7 @@ export function SignInMethods() {
   return (
     <Card data-testid="sign-in-methods">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Sign-in methods
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Sign-in methods</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 p-4 pt-2 text-sm lg:p-6 lg:pt-2">
         <div className="text-muted-foreground text-xs">

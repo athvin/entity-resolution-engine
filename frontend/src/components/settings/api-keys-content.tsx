@@ -68,9 +68,7 @@ export function ApiKeysView(props: ApiKeysViewProps) {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="api-keys-page">
       <Card data-testid="api-keys-new" data-tour="api-first-call">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Create a key
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Create a key</CardTitle>
           <CardDescription>
             A key acts as one role in this organization and nowhere else. It can never outrank you,
             and no key is ever an operator.
@@ -175,9 +173,7 @@ export function ApiKeysView(props: ApiKeysViewProps) {
 
       <Card data-testid="api-keys-list">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Keys
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Keys</CardTitle>
           <CardDescription>
             Revoking is immediate and cannot be undone: the next request with that key is refused.
             Keys marked &ldquo;Used by this app&rdquo; are this web app&apos;s own credentials and
@@ -194,7 +190,7 @@ export function ApiKeysView(props: ApiKeysViewProps) {
           ) : (
             <table className="w-full min-w-[32rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-1.5 font-medium">Key</th>
                   <th className="py-1.5 pr-4 font-medium">Role</th>
                   <th className="py-1.5 pr-4 font-medium">Created</th>

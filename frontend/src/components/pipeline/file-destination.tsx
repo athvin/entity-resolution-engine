@@ -255,7 +255,7 @@ export function FileDestinationRow({
         <span className="font-medium">
           {connection ? connectionLabel(connection) : "A connection no longer listed"}
         </span>
-        <span className="text-muted-foreground text-xs uppercase">{binding.format}</span>
+        <span className="text-muted-foreground text-xs">{binding.format}</span>
       </p>
       <p className="text-xs">{describeKinds(binding.result_kinds)}</p>
       <p className="text-muted-foreground font-mono text-xs break-all">

@@ -77,9 +77,7 @@ export function TrainingCard({
   return (
     <Card data-testid="training-result">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          What training learned
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">What training learned</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 p-4 pt-2 text-sm lg:p-6 lg:pt-3">
         <div className="flex items-start gap-2.5" data-testid="training-convergence">

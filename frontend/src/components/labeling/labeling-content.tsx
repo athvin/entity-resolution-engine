@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FieldCompareGrid } from "@/components/review/field-compare-grid";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BffRequestError } from "@/lib/api/client";
 import type { UiAction } from "@/lib/telemetry/actions";
@@ -143,12 +144,17 @@ export function LabelingContent({ org }: { org: string }) {
   const coverage = queue.data?.coverage;
 
   return (
-    <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="labeling-page">
+    <div
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
+      data-testid="labeling-page"
+    >
+      <PageHeader
+        title="Labelling"
+        description="Teach the matcher by judging the pairs it is least sure about."
+      />
       <Card data-testid="labeling-coverage">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Label coverage
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Label coverage</CardTitle>
           <CardDescription>
             What the matcher has been taught so far. A set that is almost all one verdict teaches it
             very little, which is why these are split rather than totalled.
@@ -166,9 +172,7 @@ export function LabelingContent({ org }: { org: string }) {
                 { label: "From a review", value: coverage.by_origin.reviewer },
               ].map(({ label, value }) => (
                 <div key={label} className="flex flex-col gap-0.5">
-                  <span className="text-muted-foreground text-xs tracking-wide uppercase">
-                    {label}
-                  </span>
+                  <span className="text-muted-foreground text-xs">{label}</span>
                   <span className="font-mono text-lg tabular-nums">{value}</span>
                 </div>
               ))}
@@ -179,7 +183,7 @@ export function LabelingContent({ org }: { org: string }) {
 
       <Card data-testid="labeling-queue">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+          <CardTitle className="text-sm font-semibold">
             {current ? `${String(remaining.length)} left to judge` : "Nothing to label"}
           </CardTitle>
           <CardDescription>
@@ -218,9 +222,7 @@ export function LabelingContent({ org }: { org: string }) {
             <>
               <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-muted-foreground text-xs tracking-wide uppercase">
-                    Model score
-                  </span>
+                  <span className="text-muted-foreground text-xs">Model score</span>
                   <span
                     className="font-mono text-2xl tabular-nums"
                     data-testid="labeling-probability"

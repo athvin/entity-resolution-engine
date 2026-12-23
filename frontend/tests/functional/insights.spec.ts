@@ -21,7 +21,7 @@ test.describe("insights", () => {
     // same amount of duplication, which is how a worsening corpus looks flat.
     const rate = page.getByTestId("insight-duplicate-rate");
     await expect(rate).toContainText("46.2%");
-    await expect(rate).toContainText("Counted by record rather than by group");
+    await expect(rate).toContainText("counted by record, not by group");
 
     // The signed change, because the sign IS the information and this product
     // has no hue to carry it — and in the SAME unit the value is shown in.
@@ -62,7 +62,7 @@ test.describe("insights", () => {
     // The corpus-wide rate says a tenant HAS a problem; this says which feed to
     // go and fix, which is the difference between knowing and acting.
     const card = page.getByTestId("insight-sources");
-    await expect(card).toContainText("which feed to go and fix");
+    await expect(card).toContainText("Which source to fix first");
     await expect(card.getByTestId("insight-source-webforms")).toContainText("3 of 4 records");
     await expect(card.getByTestId("insight-source-webforms")).toContainText("75.0%");
 

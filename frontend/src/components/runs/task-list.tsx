@@ -77,7 +77,7 @@ export function TaskList({
   return (
     <Card data-testid="job-tasks">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground flex items-baseline gap-2 text-xs font-medium tracking-wide uppercase">
+        <CardTitle className="text-muted-foreground flex items-baseline gap-2 text-sm font-semibold">
           Tasks
           {live.length > 0 && (
             <span className="normal-case tabular-nums">

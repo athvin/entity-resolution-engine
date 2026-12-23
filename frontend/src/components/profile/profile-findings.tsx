@@ -76,7 +76,7 @@ export function ProfileFindings({ findings }: { findings: ProfileFindingRow[] })
             className="flex flex-col gap-1.5"
             data-testid={`profile-findings-${severity}`}
           >
-            <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+            <span className="text-muted-foreground block text-xs first-letter:uppercase">
               {HEADING[severity]}
             </span>
             {rows.map((finding) => (

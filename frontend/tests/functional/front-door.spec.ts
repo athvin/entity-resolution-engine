@@ -314,62 +314,62 @@ test.describe("at 390px", () => {
 });
 
 /**
- * Section baselines (#1403), both themes, never full page: the login poster,
+ * Section baselines (#1403), never full page: the login poster,
  * each /welcome beat's poster, and /join. `animations: "disabled"` lands every
  * CSS animation on its end, which is each scene's poster by construction.
+ * These pages are always dark, so a visitor who chose light must match the
+ * dark baselines.
  */
-for (const theme of ["light", "dark"] as const) {
-  test.describe(`front door baselines, ${theme} @visual`, () => {
-    test.beforeEach(async ({ page }) => {
-      await page.emulateMedia({ colorScheme: theme });
-      await page.addInitScript((value) => {
-        localStorage.setItem("theme", value);
-      }, theme);
-    });
-
-    test(`login poster (${theme}) @visual`, async ({ page }) => {
-      await page.goto("/login");
-      await expect(page.getByTestId("login-scene-stage-replay")).toBeVisible();
-      await expect(page.getByTestId("front-door-login")).toHaveScreenshot(`login-${theme}.png`);
-    });
-
-    test(`welcome beats (${theme}) @visual`, async ({ page }) => {
-      await arriveAsFounder(page, `vis-${theme}`);
-      await stubCreate(page);
-      let phase = "config_ready";
-      await stubStatus(page, () => phase);
-      const door = page.getByTestId("front-door-welcome");
-
-      await expect(page.getByTestId("welcome-continue")).toBeEnabled();
-      await expect(door).toHaveScreenshot(`welcome-identity-${theme}.png`);
-      await page.getByTestId("welcome-continue").click();
-      await page.getByTestId("welcome-name").fill("Acme Ops");
-      await expect(door).toHaveScreenshot(`welcome-name-${theme}.png`);
-      await page.getByTestId("welcome-name-next").click();
-      await page.getByTestId("welcome-terms").check();
-      await expect(door).toHaveScreenshot(`welcome-kind-${theme}.png`);
-      await page.getByTestId("welcome-submit").click();
-      await expect(page.getByTestId("welcome-piece-config_ready")).toHaveAttribute(
-        "data-landed",
-        "true",
-      );
-      await expect(door).toHaveScreenshot(`welcome-provisioning-${theme}.png`);
-      phase = "active";
-      await expect(page.getByTestId("welcome-ready")).toBeVisible();
-      await expect(door).toHaveScreenshot(`welcome-ready-${theme}.png`);
-    });
-
-    test(`join (${theme}) @visual`, async ({ page }) => {
-      // The fixture's live invite for this address (test-fixtures.ts); /join
-      // only shows it, so it stays pending for the next project.
-      await chooseGoogleAccount(page.context(), {
-        sub: `sub-vis-join-${theme}-${project()}`,
-        email: "a11y-join@acme.dev",
-        name: "Jo Inn",
-      });
-      await page.goto("/api/auth/sso/google/start");
-      await expect(page.getByTestId("join-submit")).toBeEnabled();
-      await expect(page.getByTestId("front-door-join")).toHaveScreenshot(`join-${theme}.png`);
+test.describe(`front door baselines @visual`, () => {
+  test.beforeEach(async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
     });
   });
-}
+
+  test(`login poster @visual`, async ({ page }) => {
+    await page.goto("/login");
+    await expect(page.getByTestId("login-scene-stage-replay")).toBeVisible();
+    await expect(page.getByTestId("front-door-login")).toHaveScreenshot("login-dark.png");
+  });
+
+  test(`welcome beats @visual`, async ({ page }) => {
+    await arriveAsFounder(page, `vis`);
+    await stubCreate(page);
+    let phase = "config_ready";
+    await stubStatus(page, () => phase);
+    const door = page.getByTestId("front-door-welcome");
+
+    await expect(page.getByTestId("welcome-continue")).toBeEnabled();
+    await expect(door).toHaveScreenshot(`welcome-identity-dark.png`);
+    await page.getByTestId("welcome-continue").click();
+    await page.getByTestId("welcome-name").fill("Acme Ops");
+    await expect(door).toHaveScreenshot(`welcome-name-dark.png`);
+    await page.getByTestId("welcome-name-next").click();
+    await page.getByTestId("welcome-terms").check();
+    await expect(door).toHaveScreenshot(`welcome-kind-dark.png`);
+    await page.getByTestId("welcome-submit").click();
+    await expect(page.getByTestId("welcome-piece-config_ready")).toHaveAttribute(
+      "data-landed",
+      "true",
+    );
+    await expect(door).toHaveScreenshot(`welcome-provisioning-dark.png`);
+    phase = "active";
+    await expect(page.getByTestId("welcome-ready")).toBeVisible();
+    await expect(door).toHaveScreenshot(`welcome-ready-dark.png`);
+  });
+
+  test(`join @visual`, async ({ page }) => {
+    // The fixture's live invite for this address (test-fixtures.ts); /join
+    // only shows it, so it stays pending for the next project.
+    await chooseGoogleAccount(page.context(), {
+      sub: `sub-vis-join-${project()}`,
+      email: "a11y-join@acme.dev",
+      name: "Jo Inn",
+    });
+    await page.goto("/api/auth/sso/google/start");
+    await expect(page.getByTestId("join-submit")).toBeEnabled();
+    await expect(page.getByTestId("front-door-join")).toHaveScreenshot(`join-dark.png`);
+  });
+});
