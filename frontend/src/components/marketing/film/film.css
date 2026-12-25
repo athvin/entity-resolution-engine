@@ -120,6 +120,9 @@
     /* A jump to a beat lands on its centre, the frame the film draws for it. */
     scroll-margin-top: calc((var(--film-port) - 125svh) / 2);
   }
+  .film-rail {
+    display: contents;
+  }
   .film-copy {
     width: min(100%, 31vw, 430px);
   }
@@ -170,14 +173,58 @@
     .film-opening > .story-hero {
       min-height: 0;
     }
-    /* The picture holds the top of the screen, the copy the bottom. */
+    /* The picture holds the top of the screen, the copy the bottom. A
+       caption that scrolled with the page would pass straight through the
+       cards while it is still opaque, so each one pins in the bottom band
+       instead and the beats cross-fade in place, drifting a little with the
+       playhead. Its rail reaches half a beat past the beat, so a caption stays
+       pinned until it has faded out; the last one ends with the section so it
+       never rides over what follows. */
+    .film-beat {
+      position: relative;
+      align-items: stretch;
+    }
+    .film-rail {
+      position: absolute;
+      inset: 0 0 -50%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding-inline: 20px;
+    }
+    .film-beat:last-child .film-rail {
+      bottom: 0;
+    }
     .film-copy {
+      position: sticky;
+      bottom: calc(84px + env(safe-area-inset-bottom));
       width: 100%;
-      transform: translateY(24svh);
+      /* No links in a caption; a faded one must not catch taps meant for the
+         page under it. */
+      pointer-events: none;
+      transform: translateY(calc(var(--film-drift, 0) * -56px));
+      will-change: opacity, transform;
+    }
+    /* A soft ground, so a card's edge fades out behind the words. */
+    .film-copy::before {
+      position: absolute;
+      inset: -40px -20px -24px;
+      z-index: -1;
+      background: linear-gradient(to bottom, transparent, var(--background) 40px);
+      content: "";
     }
     .film-copy h2 {
       font-size: 32px;
       margin: 10px 0;
+    }
+    @media (max-height: 700px) {
+      .film-copy h2 {
+        font-size: 26px;
+        margin: 6px 0;
+      }
+      .film-copy p {
+        font-size: 15px;
+      }
     }
   }
 }

@@ -452,7 +452,11 @@ export function FilmCanvas({ heldScore }: { heldScore: string }) {
       draw(shown, intro, exit, false);
       // Each beat's copy is only opaque around its own moment.
       copies.forEach((copy, i) => {
-        if (copy) copy.style.opacity = String(1 - ramp(Math.abs(p - i), 0.28, 0.46));
+        if (!copy) return;
+        copy.style.opacity = String(1 - ramp(Math.abs(p - i), 0.28, 0.46));
+        // How far the playhead is from this beat; a phone drifts the pinned
+        // caption by it, so captions glide through instead of cutting (film.css).
+        copy.style.setProperty("--film-drift", String(Math.max(-0.5, Math.min(0.5, p - i))));
       });
       if (settled) last = 0;
       else wake();
@@ -466,7 +470,10 @@ export function FilmCanvas({ heldScore }: { heldScore: string }) {
       if (reducedQuery.matches) {
         cancelAnimationFrame(frame);
         frame = 0;
-        for (const copy of copies) copy?.style.removeProperty("opacity");
+        for (const copy of copies) {
+          copy?.style.removeProperty("opacity");
+          copy?.style.removeProperty("--film-drift");
+        }
         draw(LAST_BEAT, 1, 0, true);
       } else {
         wake();

@@ -32,6 +32,14 @@
 }
 .dedupe-record {
   width: auto;
+  /* A record's one column may not grow past the card: a long name ellipsizes
+     inside it instead of widening the track and running into its neighbour. */
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dedupe-record .scene-record-title {
+  min-width: 0;
+  overflow: clip;
 }
 .dedupe-roll {
   display: grid;
@@ -259,7 +267,7 @@
     transform: translateY(0) scale(var(--dd-focus));
   }
   30%,
-  70% {
+  75% {
     opacity: 1;
     transform: translateY(var(--dd-rise)) scale(0.8);
   }
@@ -276,7 +284,7 @@
 
 @keyframes dedupe-converge-left {
   0%,
-  72% {
+  75% {
     transform: translateX(0);
   }
   86%,
@@ -287,7 +295,7 @@
 
 @keyframes dedupe-converge-right {
   0%,
-  72% {
+  75% {
     transform: translateX(0);
   }
   86%,
@@ -353,11 +361,13 @@
     transform: translateY(18px);
   }
   30%,
-  72% {
+  70% {
     opacity: 1;
     transform: translateY(0);
   }
-  80%,
+  /* Gone before the records start back down through the space it held
+     (75%), so a parked frame never shows the two sets of text crossed. */
+  75%,
   100% {
     opacity: 0;
     transform: translateY(0);
@@ -384,11 +394,11 @@
     transform: scale(1.18);
   }
   62%,
-  72% {
+  70% {
     opacity: 1;
     transform: scale(1);
   }
-  80%,
+  75%,
   100% {
     opacity: 0;
     transform: scale(1);

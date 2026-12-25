@@ -61,12 +61,16 @@ export function RecordFilm({ children }: { children: ReactNode }) {
       <ol className="film-beats">
         {FILM_BEATS.map((beat, i) => (
           <li key={beat.id} id={beat.id} className="film-beat" data-film-beat>
-            <div className="film-copy" data-film-copy>
-              <span className="film-index">
-                {String(i + 1).padStart(2, "0")} / {String(FILM_BEATS.length).padStart(2, "0")}
-              </span>
-              <h2>{beat.title}</h2>
-              <p>{beat.body}</p>
+            {/* The rail is what a phone pins the caption inside (film.css); on
+                wider screens it lays out as if it were not there. */}
+            <div className="film-rail">
+              <div className="film-copy" data-film-copy>
+                <span className="film-index">
+                  {String(i + 1).padStart(2, "0")} / {String(FILM_BEATS.length).padStart(2, "0")}
+                </span>
+                <h2>{beat.title}</h2>
+                <p>{beat.body}</p>
+              </div>
             </div>
           </li>
         ))}
