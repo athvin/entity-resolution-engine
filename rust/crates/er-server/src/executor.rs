@@ -37,6 +37,12 @@ const ZOMBIE_STALE_SECS: i64 = 300;
 /// The capacity wait (§4.5; the chart's `executor.quotaWaitSeconds`).
 const QUOTA_WAIT_SECS: i64 = 30;
 
+#[derive(Debug, Clone, Default)]
+pub struct TemplateSet {
+    pub template: String,
+    pub class_templates: BTreeMap<String, String>,
+}
+
 /// Configuration, from the chart through the environment.
 pub struct ExecutorConfig {
     /// The provisioning profile `create_catalog` needs, resolved once here
@@ -58,6 +64,8 @@ pub struct ExecutorConfig {
     /// included — launched with S's requests on S's nodepool, and a task row
     /// said `L` while its pod ran on a 2-cpu budget.
     pub class_templates: std::collections::BTreeMap<String, String>,
+    /// Templates retained for planning digests with active jobs.
+    pub digest_templates: std::collections::BTreeMap<String, TemplateSet>,
     pub image_digest: Option<String>,
     /// Orgs enrolled in the chart/Terraform tenant-runner registry. All other
     /// orgs use the unprivileged runner account, never another org's identity.
@@ -124,6 +132,9 @@ impl ExecutorConfig {
             in_flight_cap,
             template,
             class_templates,
+            digest_templates: std::env::var("ER_TASK_TEMPLATE_HISTORY_DIR")
+                .map(|dir| load_digest_templates(std::path::Path::new(&dir)))
+                .unwrap_or_default(),
             image_digest: std::env::var("ER_IMAGE_DIGEST")
                 .ok()
                 .filter(|v| !v.is_empty()),
@@ -157,6 +168,38 @@ pub fn load_class_templates(dir: &std::path::Path) -> std::collections::BTreeMap
     out
 }
 
+/// Load every mounted planning-digest template set. A missing default file
+/// skips that digest, which makes the launch fail closed instead of falling forward.
+#[must_use]
+pub fn load_digest_templates(dir: &std::path::Path) -> BTreeMap<String, TemplateSet> {
+    let mut out = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let digest = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        let Ok(template) = std::fs::read_to_string(path.join("task-template-S.yaml")) else {
+            tracing::warn!(
+                er.image_digest = digest,
+                "planning template has no default; launches will be refused"
+            );
+            continue;
+        };
+        out.insert(
+            digest,
+            TemplateSet {
+                template,
+                class_templates: load_class_templates(&path),
+            },
+        );
+    }
+    out
+}
+
 impl ExecutorConfig {
     /// The template a task of `class` renders: its own, else the default.
     #[must_use]
@@ -164,6 +207,24 @@ impl ExecutorConfig {
         self.class_templates
             .get(class)
             .map_or(self.template.as_str(), String::as_str)
+    }
+
+    /// The template accepted with the planning digest, or the current tag's
+    /// template when no digest was recorded. Unknown digests never fall forward.
+    #[must_use]
+    pub fn template_for_digest(&self, class: &str, digest: Option<&str>) -> Option<&str> {
+        let Some(digest) = digest else {
+            return Some(self.template_for(class));
+        };
+        if self.image_digest.as_deref() == Some(digest) {
+            return Some(self.template_for(class));
+        }
+        self.digest_templates.get(digest).map(|templates| {
+            templates
+                .class_templates
+                .get(class)
+                .map_or(templates.template.as_str(), String::as_str)
+        })
     }
 }
 
@@ -228,7 +289,7 @@ pub struct Executor {
     client: Client,
     api: Arc<dyn PodApi>,
     cfg: ExecutorConfig,
-    /// Outbound mail for the run report the settle sends. Built here rather
+    /// Outbound mail for the durable run-report drain. Built here rather
     /// than handed in so `connect`'s signature stays what the integration
     /// tests already call; with no SES configuration this is the `off` mailer
     /// and `send` is a no-op.
@@ -333,7 +394,13 @@ impl Executor {
         for (name, result) in [
             ("cancel sweep", self.cancel_sweep().await),
             ("readiness pass", self.readiness_pass().await),
-            ("control pass", self.control_pass().await),
+            (
+                "mail outbox drain",
+                crate::mail::drain(&self.client, &self.mailer, 8)
+                    .await
+                    .map(|count| count > 0),
+            ),
+            ("control pass", Box::pin(self.control_pass()).await),
             ("launcher", self.launch_pass().await),
             ("zombie sweep", self.zombie_sweep().await),
             ("stuck-pending sweep", self.stuck_pending_sweep().await),
@@ -375,10 +442,6 @@ impl Executor {
 
     #[expect(clippy::too_many_lines, reason = "one transaction, §5.3's whole pass")]
     async fn readiness_for(&mut self, job: &Job) -> Result<bool, tokio_postgres::Error> {
-        let Some(kind) = JobKind::parse(&job.kind) else {
-            return Ok(false);
-        };
-        let dag = dags::dag_for(kind);
         let tx = self.client.transaction().await?;
         let Some(locked) = er_entities::job::read::lock(&tx, &job.id)
             .await?
@@ -389,6 +452,10 @@ impl Executor {
         };
         let clear_number = locked.clear_number.unwrap_or(0);
         let rows = er_entities::task_instance::read::by_job(&tx, &job.org_id, &job.id).await?;
+        let Some(dag) = taskpg::dag_from_rows(&locked, &rows) else {
+            tracing::warn!(er.job_id = %job.id, "the persisted task topology is invalid");
+            return Ok(false);
+        };
         let live: BTreeMap<&str, &TaskInstance> = rows
             .iter()
             .filter(|r| r.live == Some(true))
@@ -398,7 +465,7 @@ impl Executor {
             .nodes
             .iter()
             .map(|n| {
-                live.get(n.task_id)
+                live.get(n.task_id.as_ref())
                     .and_then(|r| TaskState::parse(&r.state))
                     .unwrap_or(TaskState::None)
             })
@@ -408,7 +475,7 @@ impl Executor {
         let mut worked = !actions.is_empty();
         for (idx, action) in actions {
             let node = &dag.nodes[idx];
-            let Some(row) = live.get(node.task_id) else {
+            let Some(row) = live.get(node.task_id.as_ref()) else {
                 continue;
             };
             match action {
@@ -480,6 +547,30 @@ impl Executor {
                 rows.into_iter().next()
             }
         };
+        if let Some(settled) = settled.as_ref() {
+            let finish_doc = live
+                .get("finish")
+                .and_then(|row| row.output.as_ref())
+                .and_then(|out| out.get("doc"));
+            let run_snapshot = finish_doc
+                .and_then(|doc| doc.get("snapshot"))
+                .and_then(serde_json::Value::as_i64);
+            webhook::emit_job_event(&tx, settled, run_snapshot).await?;
+            let pairs: Vec<(String, i64)> = finish_doc
+                .and_then(|doc| doc.get("entity_counts"))
+                .and_then(|value| {
+                    serde_json::from_value::<Vec<crate::dags::plans::EntityCount>>(value.clone())
+                        .ok()
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .map(|count| (count.event_type, count.n))
+                .collect();
+            if !pairs.is_empty() {
+                crate::dispatcher::emit_entity_aggregates(&tx, settled, &pairs).await?;
+            }
+            crate::mail::record_run_report(&tx, settled, &pairs).await?;
+        }
         tx.commit().await?;
         if let Some(settled) = settled {
             worked = true;
@@ -489,46 +580,6 @@ impl Executor {
                 er.state = %settled.state,
                 "the job settled"
             );
-            // The snapshot holding a run's results crosses in `finish`'s
-            // output for the same reason the counts below do: this process
-            // cannot open a lake (#1232).
-            let finish_doc = live
-                .get("finish")
-                .and_then(|row| row.output.as_ref())
-                .and_then(|out| out.get("doc"));
-            let run_snapshot = finish_doc
-                .and_then(|doc| doc.get("snapshot"))
-                .and_then(serde_json::Value::as_i64);
-            let _ = webhook::emit_job_event(&self.client, &settled, run_snapshot).await;
-            // The entity-event aggregate (O3c-2), which the legacy arm emitted
-            // from `run_job`'s tail. It is NOT part of `emit_job_event`: that
-            // sends one `job.*` per outcome, while this sends at most one
-            // `entity.*` per kind.
-            //
-            // The counts come from `finish`'s durable output rather than from a
-            // lake read here, because this process cannot open a lake. Reading
-            // them off the row map costs nothing — the readiness pass already
-            // loaded it.
-            //
-            // Absent for every kind with no `finish` task, and that is correct:
-            // `lake_maintain`, `train` and `profile` reconcile no entities, so
-            // there is nothing to announce.
-            let pairs: Vec<(String, i64)> = live
-                .get("finish")
-                .and_then(|row| row.output.as_ref())
-                .and_then(|out| out.get("doc"))
-                .and_then(|doc| doc.get("entity_counts"))
-                .and_then(|v| {
-                    serde_json::from_value::<Vec<crate::dags::plans::EntityCount>>(v.clone()).ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|c| (c.event_type, c.n))
-                .collect();
-            if !pairs.is_empty() {
-                crate::dispatcher::emit_entity_aggregates(&self.client, &settled, &pairs).await;
-            }
-            self.send_run_report(&settled, &pairs).await;
             // Last, and only for a run that computed a review band: the
             // dataset's AI review, when its policy and the org's switch both
             // allow one (#1613). Idempotent per run, best-effort — the run
@@ -540,52 +591,6 @@ impl Executor {
             crate::result_delivery::enqueue_after_run(&self.client, &settled).await;
         }
         Ok(worked)
-    }
-
-    /// The run report for a settled job, one message per configured recipient.
-    ///
-    /// This rides the settle last, after the outcome webhook and the entity
-    /// aggregate, because a subscriber watching all three should see the
-    /// outcome first.
-    ///
-    /// It belongs here rather than only in the legacy arm, and that was a real
-    /// gap: `run_report_messages` had exactly one caller, `dispatch_claimed`,
-    /// while the deploy routed every kind to this executor. So the report had
-    /// already stopped being sent in dev and in production — nothing reported
-    /// it, because a mail that is not sent looks identical to a tenant who
-    /// never configured one. Deleting the arm (#645) would have made that
-    /// permanent and silent.
-    ///
-    /// Best-effort throughout, exactly as it was: the job's outcome is already
-    /// persisted, and reporting an outcome is not part of producing it. A
-    /// tenant with no `ER_RUN_REPORT_TO`, or a kind no steward waits on, sends
-    /// nothing — `run_report_messages` owns those rules and is unit-tested
-    /// without a mailer.
-    async fn send_run_report(&self, settled: &Job, entity_counts: &[(String, i64)]) {
-        // The org is read for its name and `env`; a job whose org has vanished
-        // simply sends nothing.
-        let org = match pg::get_org_by_id(&self.client, &settled.org_id).await {
-            Ok(Some(org)) => org,
-            Ok(None) => return,
-            Err(e) => {
-                tracing::warn!(er.job_id = %settled.id, error = %e, "the run report was skipped: reading the org failed");
-                return;
-            }
-        };
-        for message in
-            crate::dispatcher::run_report_messages(&org.name, &org.env, settled, entity_counts)
-        {
-            if let Err(e) = self.mailer.send(&message).await {
-                tracing::warn!(
-                    er.job_id = %settled.id,
-                    error = %e,
-                    // `message.to` is deliberately NOT a field: it is a
-                    // recipient address, and §10.4 keeps plaintext email off
-                    // anything exportable.
-                    "sending the run report failed"
-                );
-            }
-        }
     }
 
     // ---- control tasks ------------------------------------------------------
@@ -600,162 +605,226 @@ impl Executor {
     /// Claim → run → finish, one at a time: these are short Postgres writes,
     /// so there is no capacity argument for concurrency, and running them
     /// serially keeps the failure story simple.
+    ///
+    /// Every control task but the delivery push: that one reaches into a
+    /// customer's account, so the connector claims it on its own connection
+    /// ([`crate::connector`], #1848) and a long transfer never stalls this
+    /// loop.
     async fn control_pass(&mut self) -> Result<bool, tokio_postgres::Error> {
         let mut worked = false;
         loop {
-            let claimed =
-                er_entities::task_instance::update::claim_control(&self.client, &self.epoch)
-                    .await?;
+            let claimed = er_entities::task_instance::update::claim_control(
+                &self.client,
+                &self.epoch,
+                crate::result_delivery::PUSH_TASK,
+            )
+            .await?;
             let Some(row) = claimed.into_iter().next() else {
                 return Ok(worked);
             };
             worked = true;
-            self.run_one_control(&row).await;
+            Box::pin(run_control_row(
+                &mut self.client,
+                &self.epoch,
+                row,
+                &self.cfg.profile,
+                self.cfg.egress,
+                &self.cfg.ai_deployment,
+            ))
+            .await;
         }
     }
 
-    async fn run_one_control(&mut self, row: &TaskInstance) {
-        let Some(kind) = JobKind::parse_row_kind(&self.client, row).await else {
-            let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
-                &row.id,
-                &taskpg::TaskFailure {
-                    terminal_state: "failed",
-                    retryable: false,
-                    escalate: false,
-                    exit_code: None,
-                    termination_reason: Some("config"),
-                    error_class: Some("config"),
-                    error_detail: Some("the job's kind does not parse into the DAG registry"),
-                    k8s_job_name: None,
-                    backoff: taskpg::POD_BACKOFF,
-                },
-            )
-            .await;
-            return;
-        };
-        // The tenant env and params a control body may need: `stage_approved`
-        // reads the published config's approval tag, `create_catalog` reads
-        // the provisioning plan. Reading a YAML file is not opening a lake, so
-        // this does not make a control task a pod task (§3.5 draws that line
-        // at the lake, and `control_tasks_no_engine.rs` enforces it).
-        let (mut lake_env, drop_root, job) =
-            match pg::get_org_by_id(&self.client, &row.org_id).await {
-                Ok(Some(org)) => {
-                    let pair = pg::lake_env_for_job(&self.client, &org, row.dataset_id.as_deref())
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or((Value::Null, None));
-                    let job = pg::get_job(&self.client, &row.org_id, &row.job_id)
-                        .await
-                        .ok()
-                        .flatten();
-                    (pair.0, pair.1, job)
-                }
-                _ => (Value::Null, None, None),
-            };
-        let ready = match job {
-            Some(job) => crate::source_activation::bind_configuration(
-                &self.client,
-                &job,
-                drop_root.as_deref(),
-                &mut lake_env,
-            )
-            .await
-            .ok()
-            .map(|()| job),
-            None => None,
-        };
-        let Some(job) = ready else {
-            let _ = taskpg::fail_or_retry_task(
-                &mut self.client,
-                &row.id,
-                &taskpg::TaskFailure {
-                    terminal_state: "failed",
-                    retryable: true,
-                    escalate: false,
-                    exit_code: None,
-                    termination_reason: Some("transient_io"),
-                    error_class: Some("transient_io"),
-                    error_detail: Some("the accepted configuration is unavailable"),
-                    k8s_job_name: None,
-                    backoff: taskpg::CONTROL_BACKOFF,
-                },
-            )
-            .await;
-            return;
-        };
-        // The order a control body reads: the same shape a pod's work order
-        // has, built here rather than fetched over HTTP — this half IS the
-        // control plane, so there is nothing to fetch from.
-        let order = er_dag::WorkOrder {
-            org_id: row.org_id.clone(),
-            dataset_id: row.dataset_id.clone(),
-            job_id: row.job_id.clone(),
-            run_id: row.job_id.clone(),
-            task_id: row.task_id.clone(),
-            kind: kind.as_str().to_string(),
-            try_number: row.try_number,
-            resource_class: row.resource_class.clone(),
-            segment: row.segment.clone(),
-            input: row.input.clone().unwrap_or(Value::Null),
-            params: job.params,
-            lake_env,
-            drop_root,
-            models: Value::Null,
-            labels: Value::Null,
-            // A control body never holds the credential; `advance_sf_cursor`
-            // works from the pod's report and its own Postgres client.
-            connection: Value::Null,
-        };
-        let mut ctx = er_dag::ControlCtx {
-            order: &order,
-            client: &self.client,
-        };
-        match dags::run_control_task(
-            kind,
-            &row.task_id,
-            &mut ctx,
-            &self.cfg.profile,
-            self.cfg.egress,
-            &self.cfg.ai_deployment,
+    /// This process's epoch: every row it claims is owned under it. The
+    /// connector claims the delivery push under the same one, so adoption and
+    /// `finish_control` treat that row as any other control row.
+    #[must_use]
+    pub fn epoch(&self) -> &str {
+        &self.epoch
+    }
+}
+
+/// Run one claimed CONTROL row's body and record how it ended: the executor's
+/// control pass for every control task, and the connector for the delivery
+/// push (#1848). `epoch` is the claim's owner, which `finish_control` checks.
+pub(crate) async fn run_control_row(
+    client: &mut Client,
+    epoch: &str,
+    row: TaskInstance,
+    profile: &Result<Option<crate::provision::Profile>, crate::provision::ProfileError>,
+    egress: crate::urlguard::Egress,
+    ai_deployment: &crate::ai_review::Availability,
+) {
+    let row = &row;
+    let Some(kind) = JobKind::parse_row_kind(&*client, row).await else {
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: false,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("config"),
+                error_class: Some("config"),
+                error_detail: Some("the job's kind does not parse into the DAG registry"),
+                k8s_job_name: None,
+                backoff: taskpg::POD_BACKOFF,
+            },
+        )
+        .await;
+        return;
+    };
+    // The tenant env and params a control body may need: `stage_approved`
+    // reads the published config's approval tag, `create_catalog` reads
+    // the provisioning plan. Reading a YAML file is not opening a lake, so
+    // this does not make a control task a pod task (§3.5 draws that line
+    // at the lake, and `control_tasks_no_engine.rs` enforces it).
+    let (mut lake_env, drop_root, job) = match pg::get_org_by_id(&*client, &row.org_id).await {
+        Ok(Some(org)) => {
+            let pair = pg::lake_env_for_job(&*client, &org, row.dataset_id.as_deref())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or((Value::Null, None));
+            let job = pg::get_job(&*client, &row.org_id, &row.job_id)
+                .await
+                .ok()
+                .flatten();
+            (pair.0, pair.1, job)
+        }
+        _ => (Value::Null, None, None),
+    };
+    let current = dags::dag_for(kind);
+    if job.as_ref().is_some_and(|job| {
+        job.structural_fingerprint.as_deref() != Some(current.structural_fingerprint.as_str())
+    }) {
+        let job = job.unwrap();
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: false,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("build_skew"),
+                error_class: Some("internal"),
+                error_detail: Some(
+                    "the control task's accepted graph is not implemented by this build",
+                ),
+                k8s_job_name: None,
+                backoff: taskpg::CONTROL_BACKOFF,
+            },
+        )
+        .await;
+        let _ = pg::enqueue(
+            &*client,
+            &job.org_id,
+            job.dataset_id.as_deref(),
+            &job.kind,
+            job.priority,
+            None,
+            Some(&job.params),
+            pg::Provenance::actor(job.created_by.as_deref().unwrap_or("dispatcher")),
+        )
+        .await;
+        return;
+    }
+    let ready = match job {
+        Some(job) => crate::source_activation::bind_configuration(
+            &*client,
+            &job,
+            drop_root.as_deref(),
+            &mut lake_env,
         )
         .await
-        {
-            Ok(run) => {
-                let _ = er_entities::task_instance::update::finish_control(
-                    &self.client,
-                    run.skipped,
-                    run.outcome,
-                    Some(&run.output),
-                    run.counters.as_ref(),
-                    &row.id,
-                    &self.epoch,
-                )
-                .await;
-            }
-            Err(e) => {
-                // A control body's failure says why, as a pod's does: the
-                // body's message is the row's detail, and the job's when it is
-                // the task that failed it. Without it a refused delivery or a
-                // refused AI review settled as "task 'x' failed".
-                let detail = match &e {
-                    er_dag::TaskError::Failed(err) => Some(
-                        crate::errfmt::chain(err)
-                            .chars()
-                            .take(2000)
-                            .collect::<String>(),
-                    ),
-                    er_dag::TaskError::Skip => None,
-                };
-                let mut failure = taskpg::control_failure(&e);
-                failure.error_detail = detail.as_deref();
-                let _ = taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
-            }
+        .ok()
+        .map(|()| job),
+        None => None,
+    };
+    let Some(job) = ready else {
+        let _ = taskpg::fail_or_retry_task(
+            client,
+            &row.id,
+            &taskpg::TaskFailure {
+                terminal_state: "failed",
+                retryable: true,
+                escalate: false,
+                exit_code: None,
+                termination_reason: Some("transient_io"),
+                error_class: Some("transient_io"),
+                error_detail: Some("the accepted configuration is unavailable"),
+                k8s_job_name: None,
+                backoff: taskpg::CONTROL_BACKOFF,
+            },
+        )
+        .await;
+        return;
+    };
+    // The order a control body reads: the same shape a pod's work order
+    // has, built here rather than fetched over HTTP — this half IS the
+    // control plane, so there is nothing to fetch from.
+    let order = er_dag::WorkOrder {
+        org_id: row.org_id.clone(),
+        dataset_id: row.dataset_id.clone(),
+        job_id: row.job_id.clone(),
+        run_id: row.job_id.clone(),
+        task_id: row.task_id.clone(),
+        kind: kind.as_str().to_string(),
+        try_number: row.try_number,
+        resource_class: row.resource_class.clone(),
+        segment: row.segment.clone(),
+        input: row.input.clone().unwrap_or(Value::Null),
+        params: job.params,
+        lake_env,
+        drop_root,
+        models: Value::Null,
+        labels: Value::Null,
+        // A control body never holds the credential; `advance_sf_cursor`
+        // works from the pod's report and its own Postgres client.
+        connection: Value::Null,
+    };
+    let mut ctx = er_dag::ControlCtx {
+        order: &order,
+        client: &*client,
+    };
+    match dags::run_control_task(kind, &row.task_id, &mut ctx, profile, egress, ai_deployment).await
+    {
+        Ok(run) => {
+            let _ = er_entities::task_instance::update::finish_control(
+                &*client,
+                run.skipped,
+                run.outcome,
+                Some(&run.output),
+                run.counters.as_ref(),
+                &row.id,
+                epoch,
+            )
+            .await;
+        }
+        Err(e) => {
+            // A control body's failure says why, as a pod's does: the
+            // body's message is the row's detail, and the job's when it is
+            // the task that failed it. Without it a refused delivery or a
+            // refused AI review settled as "task 'x' failed".
+            let detail = match &e {
+                er_dag::TaskError::Failed(err) => Some(
+                    crate::errfmt::chain(err)
+                        .chars()
+                        .take(2000)
+                        .collect::<String>(),
+                ),
+                er_dag::TaskError::Skip => None,
+            };
+            let mut failure = taskpg::control_failure(&e);
+            failure.error_detail = detail.as_deref();
+            let _ = taskpg::fail_or_retry_task(client, &row.id, &failure).await;
         }
     }
+}
 
+impl Executor {
     // ---- the launcher -------------------------------------------------------
 
     async fn launch_pass(&mut self) -> Result<bool, tokio_postgres::Error> {
@@ -808,6 +877,22 @@ impl Executor {
             .node_by_task_id(&row.task_id)
             .and_then(|(_, n)| n.policy.timeout_secs)
             .unwrap_or(class_default_timeout(row.resource_class.as_deref()));
+        let planned = pg::get_job(&self.client, &row.org_id, &row.job_id)
+            .await
+            .map_err(|e| format!("read planning job: {}", crate::errfmt::chain(&e)))?
+            .ok_or_else(|| format!("row {} has no planning job", row.id))?;
+        let template = self
+            .cfg
+            .template_for_digest(
+                &row.resource_class.clone().unwrap_or_else(|| "M".into()),
+                planned.image_digest.as_deref(),
+            )
+            .ok_or_else(|| {
+                format!(
+                    "no template retained for planning digest {}",
+                    planned.image_digest.as_deref().unwrap_or("<tag>")
+                )
+            })?;
         let attempt = er_k8s::RenderAttempt {
             job_name: job_name.clone(),
             task_instance_id: row.id.clone(),
@@ -816,8 +901,14 @@ impl Executor {
             try_number: row.try_number,
             resource_class: row.resource_class.clone().unwrap_or_else(|| "M".into()),
             owner_epoch: self.epoch.clone(),
-            structural_fingerprint: dag.structural_fingerprint.clone(),
-            policy_hash: dag.policy_hash.clone(),
+            structural_fingerprint: planned
+                .structural_fingerprint
+                .clone()
+                .unwrap_or_else(|| dag.structural_fingerprint.clone()),
+            policy_hash: planned
+                .policy_hash
+                .clone()
+                .unwrap_or_else(|| dag.policy_hash.clone()),
             active_deadline_seconds: i64::try_from(timeout).unwrap_or(21_600),
             through_task: row.task_id.clone(),
             // Already carried on the job/task rows "so a deploy mid-run is
@@ -826,11 +917,14 @@ impl Executor {
             // install pins a tag: the template's placeholder must always
             // substitute, because any surviving `${ER_` is a launch-time
             // refusal.
-            image_digest: self.cfg.image_digest.clone().unwrap_or_default(),
+            image_digest: planned
+                .image_digest
+                .clone()
+                .or_else(|| self.cfg.image_digest.clone())
+                .unwrap_or_default(),
         };
-        let mut manifest =
-            er_k8s::render_job(self.cfg.template_for(&attempt.resource_class), &attempt)
-                .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
+        let mut manifest = er_k8s::render_job(template, &attempt)
+            .map_err(|e| format!("render: {}", crate::errfmt::chain(&e)))?;
         // The claimed task row is authoritative. Neither the request params
         // nor the tenant's lake env may choose a Kubernetes/AWS identity.
         let service_account = runner_service_account(&row.org_id, &self.cfg.runner_orgs);
@@ -853,10 +947,6 @@ impl Executor {
                             .annotations
                             .get(er_k8s::manifest::TASK_INSTANCE_ANNOTATION)
                             .is_some_and(|id| id == &row.id)
-                            && found
-                                .annotations
-                                .get(er_k8s::manifest::FINGERPRINT_ANNOTATION)
-                                .is_some_and(|fp| fp == &dag.structural_fingerprint)
                             && !found.deletion_timestamp
                             && !found.labels.contains_key(er_k8s::manifest::DONE_LABEL) =>
                     {
@@ -1381,43 +1471,18 @@ impl Executor {
                     .await;
                 }
                 ("canceling", Some(_)) => self.revoke_and_delete(job_name).await,
-                ("queued" | "running", Some(job)) => {
-                    let ours_fp = JobKind::parse_row_kind(&self.client, row)
-                        .await
-                        .map(|k| dags::dag_for(k).structural_fingerprint);
-                    let theirs = job
-                        .annotations
-                        .get(er_k8s::manifest::FINGERPRINT_ANNOTATION);
-                    if ours_fp.as_ref() == theirs {
-                        // Ours: adopt — never resubmit (a duplicate attempt is
-                        // two lake writers).
-                        let _ = self
-                            .api
-                            .patch_labels(
-                                ObjectKind::Job,
-                                job_name,
-                                &[(er_k8s::manifest::OWNER_LABEL, Some(&self.epoch))],
-                            )
-                            .await;
-                    } else {
-                        // Build skew (§6.6): tombstoned, never attributed.
-                        self.tombstone(job_name, None).await;
-                        let failure = taskpg::TaskFailure {
-                            terminal_state: "failed",
-                            retryable: false,
-                            escalate: false,
-                            exit_code: None,
-                            termination_reason: Some("build_skew"),
-                            error_class: Some("internal"),
-                            error_detail: Some(
-                                "the running Job was launched from a different build's graph",
-                            ),
-                            k8s_job_name: Some(job_name),
-                            backoff: taskpg::POD_BACKOFF,
-                        };
-                        let _ =
-                            taskpg::fail_or_retry_task(&mut self.client, &row.id, &failure).await;
-                    }
+                ("queued" | "running", Some(_)) => {
+                    // Adopt the accepted attempt across graph changes. Its task
+                    // identity and persisted topology, not this build's graph,
+                    // own the rest of its lifecycle; never resubmit a writer.
+                    let _ = self
+                        .api
+                        .patch_labels(
+                            ObjectKind::Job,
+                            job_name,
+                            &[(er_k8s::manifest::OWNER_LABEL, Some(&self.epoch))],
+                        )
+                        .await;
                 }
                 ("running", None) => {
                     // The Job is gone with the row still running: relaunch on
@@ -1587,7 +1652,7 @@ fn failure_text(
 ) -> (Option<String>, Option<String>) {
     for (idx, state) in states.iter().enumerate() {
         if state.class() == er_dag::StateClass::FailureLike
-            && let Some(row) = live.get(dag.nodes[idx].task_id)
+            && let Some(row) = live.get(dag.nodes[idx].task_id.as_ref())
         {
             return (
                 row.error_class.clone().or_else(|| Some("internal".into())),
@@ -1652,7 +1717,7 @@ fn compose_input(
         .upstream
         .iter()
         .map(|u| {
-            live.get(dag.nodes[u.index()].task_id)
+            live.get(dag.nodes[u.index()].task_id.as_ref())
                 .and_then(|r| r.output.clone())
                 .unwrap_or(Value::Null)
         })
@@ -1663,7 +1728,10 @@ fn compose_input(
             .nodes
             .iter()
             .filter(|n| !n.teardown)
-            .filter_map(|n| live.get(n.task_id).map(|r| (n.task_id, r.state.as_str())))
+            .filter_map(|n| {
+                live.get(n.task_id.as_ref())
+                    .map(|r| (n.task_id.as_ref(), r.state.as_str()))
+            })
             .collect();
         input["leaves"] = serde_json::to_value(leaves).unwrap_or(Value::Null);
     }
@@ -1819,6 +1887,7 @@ mod class_template_tests {
             in_flight_cap: 1,
             template: "default".into(),
             class_templates: templates,
+            digest_templates: BTreeMap::default(),
             image_digest: None,
             runner_orgs: BTreeSet::new(),
         };
@@ -1826,5 +1895,42 @@ mod class_template_tests {
         assert_eq!(cfg.template_for("S"), "S");
         assert_eq!(cfg.template_for("M"), "default", "no M file: the default");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planning_digest_selects_its_template_and_unknown_digests_fail_closed() {
+        let cfg = ExecutorConfig {
+            ai_deployment: crate::ai_review::Availability::default(),
+            egress: crate::urlguard::Egress::Guarded,
+            profile: Ok(None),
+            in_flight_cap: 1,
+            template: "current-default".into(),
+            class_templates: BTreeMap::new(),
+            digest_templates: [(
+                "sha256:old".into(),
+                TemplateSet {
+                    template: "old-default".into(),
+                    class_templates: [("L".into(), "old-L".into())].into_iter().collect(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            image_digest: Some("sha256:current".into()),
+            runner_orgs: BTreeSet::new(),
+        };
+        assert_eq!(
+            cfg.template_for_digest("M", Some("sha256:current")),
+            Some("current-default")
+        );
+        assert_eq!(
+            cfg.template_for_digest("L", Some("sha256:old")),
+            Some("old-L")
+        );
+        assert_eq!(
+            cfg.template_for_digest("M", Some("sha256:old")),
+            Some("old-default")
+        );
+        assert_eq!(cfg.template_for_digest("M", Some("sha256:unknown")), None);
+        assert_eq!(cfg.template_for_digest("M", None), Some("current-default"));
     }
 }

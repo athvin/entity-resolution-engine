@@ -205,7 +205,7 @@ export function RecordsBrowser({ org }: { org: string }) {
       {mergeRequest !== null && <ManualMergeReceipt org={org} ds={ds} request={mergeRequest} />}
 
       {/* Header row, desktop only — the virtual rows below mirror these columns. */}
-      <div className="text-muted-foreground hidden gap-3 border-b px-3 pb-2 text-xs font-medium tracking-wide uppercase lg:flex lg:items-center">
+      <div className="text-muted-foreground hidden gap-3 border-b px-3 pb-2 text-xs font-medium lg:flex lg:items-center">
         {canEdit && <span className="w-7 shrink-0" aria-hidden="true" />}
         <div className="grid min-w-0 flex-1 grid-cols-[1.2fr_1.6fr_1fr_1.4fr] gap-3">
           {columns.map((column) => (

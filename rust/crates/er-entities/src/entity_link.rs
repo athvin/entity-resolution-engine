@@ -159,6 +159,25 @@ impl EntityLink {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            parent_entity_id: row.try_get("parent_entity_id")?,
+            child_entity_id: row.try_get("child_entity_id")?,
+            kind: row.try_get("kind")?,
+            origin: row.try_get("origin")?,
+            note: row.try_get("note")?,
+            created_by: row.try_get("created_by")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -218,22 +237,11 @@ RETURNING id, org_id, dataset_id, parent_entity_id, child_entity_id, kind, origi
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::EntityLink {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                parent_entity_id: row.get("parent_entity_id"),
-                child_entity_id: row.get("child_entity_id"),
-                kind: row.get("kind"),
-                origin: row.get("origin"),
-                note: row.get("note"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::EntityLink::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -303,21 +311,10 @@ ORDER BY kind, parent_entity_id, child_entity_id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::EntityLink {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                parent_entity_id: row.get("parent_entity_id"),
-                child_entity_id: row.get("child_entity_id"),
-                kind: row.get("kind"),
-                origin: row.get("origin"),
-                note: row.get("note"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::EntityLink::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

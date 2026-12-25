@@ -42,7 +42,7 @@ spec:
         {{- include "er-platform.podSecurityContext" . | nindent 8 }}
       containers:
         - name: db-migrate
-          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.api) }}
+          image: {{ include "er-platform.image" (dict "root" . "image" .Values.images.migrator) }}
           command: ["er-server", "migrate-web"]
           securityContext:
             {{- include "er-platform.containerSecurityContext" . | nindent 12 }}

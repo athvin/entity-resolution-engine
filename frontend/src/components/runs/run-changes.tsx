@@ -56,9 +56,7 @@ export function RunChanges({
   return (
     <Card data-testid="run-changes">
       <CardHeader className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          What this run changed
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">What this run changed</CardTitle>
         {offered.length > 0 && (
           <div
             className="flex flex-wrap gap-1.5"

@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { CHAPTERS } from "../../src/components/marketing/chapters";
 import { framesSettled, nextControlKey } from "./helpers";
@@ -189,102 +189,81 @@ test.describe("the card that opens into its page", () => {
   });
 });
 
-test.describe("the hero's opening scene", () => {
-  const playStates = (page: Page) =>
-    page
-      .locator("#hero-scene-stage")
-      .evaluate((stage) =>
-        stage.getAnimations({ subtree: true }).map((animation) => animation.playState),
-      );
-
-  // It plays once, in under five seconds (WCAG 2.2.2 then asks for no pause
-  // control), holds its payoff, and Replay runs it again from the top.
-  test("plays once, holds the golden record, and replays", async ({ page }) => {
-    await page.goto("/");
-    const scene = page.getByTestId("hero-scene");
-    // On a short phone the scene sits below the first screen and waits to be
-    // seen (scene-playback.tsx); bring it into view the way a reader would.
-    await scene.scrollIntoViewIfNeeded();
-    await expect(scene).toBeVisible();
-    expect((await playStates(page)).length).toBeGreaterThan(0);
-    await expect
-      .poll(async () => (await playStates(page)).every((state) => state === "finished"), {
-        timeout: 7_000,
-      })
-      .toBe(true);
-    const longest = await page
-      .locator("#hero-scene-stage")
-      .evaluate((stage) =>
-        Math.max(
-          ...stage
-            .getAnimations({ subtree: true })
-            .map((animation) => Number(animation.effect?.getComputedTiming().endTime ?? 0)),
-        ),
-      );
-    expect(longest).toBeLessThanOrEqual(5_000);
-    await expect(scene.getByText(/Golden record · E-1042/)).toBeVisible();
-
-    await page.getByTestId("hero-scene-stage-replay").click();
-    expect(await playStates(page)).toContain("running");
-  });
-
-  test("with reduced motion it shows the payoff and nothing moves", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/");
-    await expect(page.getByTestId("hero-scene").getByText(/Golden record · E-1042/)).toBeVisible();
-    expect(await playStates(page)).toEqual([]);
-    await expect(page.getByTestId("hero-scene-stage-replay")).toBeHidden();
-  });
-
-  // Beside the headline on wide screens, between the intro and the foot on
-  // phones: it must never sit on a word of the copy, and the way into the
-  // story stays on the first screen of a phone.
-  test("never covers the copy, and the flow link stays on a phone's first screen", async ({
-    page,
-    isMobile,
-  }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    for (const width of isMobile ? [0] : [1440, 1280, 1024, 820]) {
-      if (width) await page.setViewportSize({ width, height: 900 });
-      await page.goto("/");
-      const overlaps = await page.evaluate(() => {
-        const stage = document.querySelector("#hero-scene-stage")?.getBoundingClientRect();
-        if (!stage) return ["no stage"];
-        const hits: string[] = [];
-        for (const selector of [".story-hero h1", ".story-intro", ".story-hero-foot"]) {
-          const node = document.querySelector(selector);
-          if (!node) continue;
-          // The glyphs themselves: a range over each TEXT node. A range over
-          // the element would also report its block-level children's boxes,
-          // which run the full width of the hero.
-          const rects: DOMRect[] = [];
-          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-          for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-            if (!text.textContent?.trim()) continue;
-            const range = document.createRange();
-            range.selectNodeContents(text);
-            rects.push(...range.getClientRects());
-          }
-          for (const rect of rects) {
-            const disjoint =
-              rect.right <= stage.left ||
-              stage.right <= rect.left ||
-              rect.bottom <= stage.top ||
-              stage.bottom <= rect.top;
-            if (!disjoint) hits.push(selector);
-          }
-        }
-        return hits;
+test.describe("the opening record film", () => {
+  const stage = (page: Page) => page.getByTestId("film-stage");
+  const count = (page: Page) => stage(page).locator(".film-count strong");
+  const beat = (page: Page, id: string) =>
+    page.evaluate((target) => {
+      const node = document.getElementById(target);
+      if (!node) throw new Error(`no beat ${target}`);
+      const box = node.getBoundingClientRect();
+      window.scrollTo({
+        top: box.top + window.scrollY + box.height / 2 - (window.innerHeight + 64) / 2,
+        behavior: "instant",
       });
-      expect(overlaps, `width ${String(width)}`).toEqual([]);
+    }, id);
+
+  // The reader's scroll is the playhead, in both directions: the picture and
+  // the count of records still standing both follow it.
+  test("scrubs from many records to one golden record each, and back", async ({ page }) => {
+    await page.goto("/");
+    await expect(stage(page)).toHaveAttribute("data-beat", "0");
+    const start = Number(await count(page).textContent());
+    expect(start).toBeGreaterThan(17);
+
+    await beat(page, "film-review");
+    await expect(stage(page)).toHaveAttribute("data-beat", "4");
+    await expect(count(page)).toHaveText("17");
+    await beat(page, "film-golden");
+    await expect(count(page)).toHaveText("16");
+    // Pinned under the header while the track passes.
+    expect((await stage(page).boundingBox())?.y).toBeCloseTo(64, 0);
+
+    await beat(page, "film-sources");
+    await expect(count(page)).toHaveText(String(start));
+  });
+
+  // The stage ends with its section: it must never hang over the flow below.
+  test("leaves with its section", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate(() => {
+      const flow = document.getElementById("flow");
+      if (!flow) throw new Error("no flow");
+      window.scrollTo({
+        top: flow.getBoundingClientRect().top + window.scrollY - window.innerHeight / 2,
+        behavior: "instant",
+      });
+    });
+    const [film, flow] = await Promise.all([
+      stage(page).boundingBox(),
+      page.locator("#flow").boundingBox(),
+    ]);
+    expect((film?.y ?? Infinity) + (film?.height ?? 0)).toBeLessThanOrEqual((flow?.y ?? 0) + 1);
+  });
+
+  // Reduced motion: nothing pins, every beat's copy is readable, and the stage
+  // is one still of the last beat, below the opening copy.
+  test("with reduced motion it is one still and all the words", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await expect(stage(page)).toHaveAttribute("data-beat", "6");
+    await expect(stage(page)).toHaveCSS("position", "relative");
+    for (const copy of await page.locator("[data-film-copy]").all()) {
+      await expect(copy).toBeVisible();
+      await expect(copy).toHaveCSS("opacity", "1");
     }
-    if (isMobile) {
-      const link = await page.locator("[data-explore-flow]").boundingBox();
-      const viewport = page.viewportSize();
-      expect(link && viewport ? link.y + link.height : Infinity).toBeLessThanOrEqual(
-        viewport?.height ?? 0,
-      );
-    }
+    const opening = await page.locator(".film-opening").boundingBox();
+    const still = await stage(page).boundingBox();
+    expect(still?.y ?? 0).toBeGreaterThanOrEqual((opening?.y ?? 0) + (opening?.height ?? 0) - 1);
+  });
+
+  test("the flow link stays on a phone's first screen", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phones only");
+    await page.goto("/");
+    const link = await page.locator("[data-explore-flow]").boundingBox();
+    expect(link ? link.y + link.height : Infinity).toBeLessThanOrEqual(
+      page.viewportSize()?.height ?? 0,
+    );
   });
 });
 
@@ -1687,57 +1666,159 @@ test.describe("the home audit", () => {
   const entities = (page: Page) => page.locator(".audit-count-value");
   const callGroup = (page: Page) => page.getByRole("group", { name: /^Your call on / });
 
-  test("starts when seen, waits for the calls, and carries them to the next run", async ({
-    page,
-  }) => {
+  /** Scroll to `progress` (0–1) of the audit's pinned stretch. */
+  const scrubTo = (page: Page, progress: number) =>
+    page.locator(".story-audit-track").evaluate((track, p) => {
+      const pin = track.querySelector<HTMLElement>(".story-audit-pin");
+      if (!pin) throw new Error("no pinned film");
+      const box = track.getBoundingClientRect();
+      const rest = Number.parseFloat(getComputedStyle(pin).top);
+      window.scrollTo({
+        top: window.scrollY + box.top - rest + (box.height - pin.offsetHeight) * p,
+        behavior: "instant",
+      });
+    }, progress);
+
+  /**
+   * Wait until neither the page nor the film moves. Counted in frames as well
+   * as time: on a slow machine one frame can outlast any short wait, and says
+   * nothing about whether the page has stopped.
+   */
+  const atRest = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const place = () =>
+            `${String(window.scrollY)}/${String(document.querySelector(".audit-rail")?.getBoundingClientRect().top)}`;
+          let last = place();
+          let since = performance.now();
+          let frames = 0;
+          const look = (now: number) => {
+            const at = place();
+            if (at === last) frames += 1;
+            else [last, since, frames] = [at, now, 0];
+            if (frames >= 12 && now - since >= 200) resolve();
+            else requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+    );
+
+  /** Press a step on the rail and wait for the film to arrive and rest. */
+  const jumpToStep = async (page: Page, name: string) => {
+    const audit = page.getByTestId("marketing-audit");
+    await audit.getByRole("button", { name }).click();
+    await expect(audit).toHaveAttribute("data-step", String(Number(name.charAt(5)) - 1));
+    await atRest(page);
+  };
+
+  /**
+   * Press a button in the film where it is, as a visitor does. Playwright's
+   * own click scrolls the page when it retries, and here scrolling is the
+   * playhead: it moves the film to another step and hides the button.
+   */
+  const press = async (page: Page, button: Locator) => {
+    const spot = () =>
+      button.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        return node.contains(document.elementFromPoint(middle.x, middle.y)) ? middle : null;
+      });
+    await expect(async () => {
+      await atRest(page);
+      expect(await spot(), "the button is on screen with nothing over it").not.toBeNull();
+    }).toPass({ timeout: 10_000 });
+    const at = await spot();
+    if (!at) throw new Error("the button moved away before it was pressed");
+    await page.mouse.click(at.x, at.y);
+  };
+
+  /** Scroll to a scene, again if the page was still laying itself out the first time. */
+  const scrubToScene = (page: Page, progress: number, scene: string) =>
+    expect(async () => {
+      await scrubTo(page, progress);
+      await atRest(page);
+      await expect(page.getByTestId("marketing-audit")).toHaveAttribute("data-scene", scene, {
+        timeout: 500,
+      });
+    }).toPass({ timeout: 15_000 });
+
+  // Scrolling alone shows all four steps, in both directions, with nothing to
+  // click; the film stays pinned while it does.
+  test("scrolling plays all four steps, forwards and back", async ({ page }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     // Far from the reader it is the poster, still: the whole story in one frame.
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit).toHaveAttribute("data-still", "true");
-    await expect(audit).toHaveAttribute("data-running", "false");
-    await bringIntoView(page);
-    await expect(audit).toHaveAttribute("data-running", "true");
-    await expect(audit).toHaveAttribute("data-scene", "call", { timeout: 10000 });
-    // Time never makes the decision.
-    await page.waitForTimeout(1500);
-    await expect(audit).toHaveAttribute("data-scene", "call");
-    await expect(entities(page)).toHaveText("6");
 
-    await audit.getByRole("button", { name: "Merge", exact: true }).click();
-    await expect(entities(page)).toHaveText("5");
-    await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
-    await audit.getByRole("button", { name: "Keep separate" }).click();
-    await audit.getByRole("button", { name: "Keep separate" }).click();
-    await expect(audit.getByRole("status")).toContainText("Queue clear: 3 rules written");
-    await expect(audit).toHaveAttribute("data-scene", "audit", { timeout: 10000 });
-    const history = audit.getByRole("complementary", { name: "History" });
-    await expect(history).toContainText("merged Meridian Supply. Always-match rule written.");
-
-    const unmerge = audit.getByRole("button", { name: /^Unmerge .*selected$/ });
-    await expect(unmerge).toBeDisabled();
-    await audit.getByRole("checkbox", { name: /Meridian Supply Ltd/ }).check();
-    await expect(unmerge).toHaveText(/Unmerge 1 selected/);
-    await unmerge.click();
-    await expect(audit.getByRole("status")).toContainText("One never-match rule is written");
-    await expect(history).toContainText("unmerged Meridian Supply Ltd");
-
-    await expect(audit).toHaveAttribute("data-scene", "holds", { timeout: 10000 });
+    const railTop = async () => (await page.locator(".audit-rail").boundingBox())?.y ?? NaN;
+    let pinnedAt = NaN;
+    for (const [progress, scene] of [
+      [0.02, "zone"],
+      [0.2, "call"],
+      [0.45, "called"],
+      [0.6, "audit"],
+      [0.8, "unmerged"],
+      [0.95, "holds"],
+    ] as const) {
+      await scrubTo(page, progress);
+      await expect(audit).toHaveAttribute("data-scene", scene);
+      if (scene === "zone") pinnedAt = await railTop();
+    }
+    // Polled: on a short phone the film rides up for the two long steps, and
+    // slides back over a transition when the last one shows.
+    await expect.poll(async () => Math.abs((await railTop()) - pinnedAt)).toBeLessThan(2);
     await expect(audit.getByText("Joined by your always-match rule")).toBeVisible();
-    await expect(audit.getByText("Kept apart by your never-match rule")).toBeVisible();
-    await expect(audit).toHaveAttribute("data-running", "false", { timeout: 10000 });
-    await expect(audit.getByRole("button", { name: "Replay audit" })).toBeVisible();
+
+    await scrubTo(page, 0.6);
+    await expect(audit).toHaveAttribute("data-step", "2");
+    await scrubTo(page, 0.02);
+    await expect(audit).toHaveAttribute("data-scene", "zone");
+    await expect(audit).toHaveAttribute("data-running", "false");
+  });
+
+  // A visitor who makes the calls keeps them: scrolling on carries their
+  // choices to the next run, and never decides a pair for them.
+  test("a visitor's own calls are carried on by the scroll", async ({ page }) => {
+    await page.goto("/");
+    const audit = page.getByTestId("marketing-audit");
+    await scrubToScene(page, 0.2, "call");
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Meridian Supply");
+    await expect(entities(page)).toHaveText("6");
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
+    await scrubTo(page, 0.45);
+    await framesSettled(page);
+    await expect(callGroup(page)).toHaveAccessibleName("Your call on Wrenfield");
+    await scrubTo(page, 0.95);
+    await expect(audit).toHaveAttribute("data-scene", "holds");
+    await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
+    // Back at the first step it starts clean, on the usual path again.
+    await scrubTo(page, 0.02);
+    await expect(audit).toHaveAttribute("data-scene", "zone");
+    await scrubTo(page, 0.95);
+    await expect(audit.getByText("Joined by your always-match rule")).toBeVisible();
   });
 
   test("keeping Meridian's pair apart carries through, and the rail can jump", async ({ page }) => {
     await page.goto("/");
     const audit = page.getByTestId("marketing-audit");
     await bringIntoView(page);
-    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
-    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await jumpToStep(page, "Step 2: Your calls");
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
     await expect(entities(page)).toHaveText("6");
     await expect(audit.getByRole("status")).toContainText("Your call on Wrenfield");
-    await audit.getByRole("button", { name: "Step 4: It holds" }).click();
+    // On a short phone the rail is under the header during the two long steps,
+    // so a visitor there scrolls on instead of pressing it.
+    const railCovered = await page.evaluate(() => {
+      const header = document.querySelector('[data-testid="marketing-header"]');
+      const rail = document.querySelector(".audit-rail");
+      if (!header || !rail) throw new Error("no header or rail");
+      return rail.getBoundingClientRect().top < header.getBoundingClientRect().bottom;
+    });
+    if (railCovered) await scrubTo(page, 0.95);
+    else await jumpToStep(page, "Step 4: It holds");
     await expect(audit).toHaveAttribute("data-scene", "holds");
     await expect(audit.getByText(/Kept apart by your never-match rule, as E-2077/)).toBeVisible();
   });
@@ -1805,21 +1886,20 @@ test.describe("the home audit", () => {
         "Step 3: Unmerge",
         "Step 4: It holds",
       ][step - 1];
-      await audit.getByRole("button", { name: name ?? "" }).click();
-      await expect(audit).toHaveAttribute("data-step", String(step - 1));
+      await jumpToStep(page, name ?? "");
       heights.push(await height());
     }
     // And through every state of the queue: AI deciding, cleared, undone, off again.
-    await audit.getByRole("button", { name: "Step 2: Your calls" }).click();
+    await jumpToStep(page, "Step 2: Your calls");
     heights.push(await height());
-    await audit.getByRole("button", { name: "Let AI decide" }).click();
+    await press(page, audit.getByRole("button", { name: "Let AI decide" }));
     heights.push(await height());
-    await audit.getByRole("button", { name: "Keep separate" }).click();
+    await press(page, audit.getByRole("button", { name: "Keep separate" }));
     await expect(audit).toHaveAttribute("data-scene", "called");
     heights.push(await height());
-    await audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }).click();
+    await press(page, audit.getByRole("button", { name: "Undo the AI's decision on Wrenfield" }));
     heights.push(await height());
-    await audit.getByRole("button", { name: "You decide" }).click();
+    await press(page, audit.getByRole("button", { name: "You decide" }));
     heights.push(await height());
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

@@ -16,17 +16,20 @@
  * crossed" is evidence too: neither two builds nor a `flip` mark is reported
  * as inconclusive, never as a pass.
  *
- * TWO MODES, TWO CREDENTIALS.
+ * TWO MODES, SCOPED CREDENTIALS.
  *   setup  — the init container, the only place the operator token exists.
  *            Ensures the canary org (`deploy-canary`) and its two datasets, seeds
  *            them through the tenant-public API (the pg_launch_proof.rs
- *            recipe), creates a fresh export, mints a short-lived admin key
- *            and writes it to $WORK_DIR/probe.json.
- *   run    — the probe container, holding only that canary key. Loops until
- *            $WORK_DIR/stop exists, then drains, revokes the key and prints
- *            one `PROBE_VERDICT {json}` line (also written to verdict.json).
+ *            recipe), creates a fresh export, and writes the configured admin
+ *            or viewer probe key to $WORK_DIR/probe.json. A viewer key never
+ *            shares setup's admin seed credential. The optional assistant check
+ *            adds an absolute-expiry viewer cookie for the canary org only.
+ *   run    — the probe container, holding only those canary credentials. Loops until
+ *            $WORK_DIR/stop exists, then drains and prints one
+ *            `PROBE_VERDICT {json}` line (also written to verdict.json).
+ *            Admin keys revoke themselves; the runner revokes viewer keys.
  *
- * WHAT `run` CHECKS (every request a fresh connection through svc/er-web):
+ * WHAT `run` CHECKS (every request a fresh connection through WEB_URL/API_URL):
  *   doc        a page (`/login`, `/`) — and its build id
  *   asset      every `/_next/static` asset that page references
  *   held       the FIRST round's assets, re-fetched all window long: a browser
@@ -41,16 +44,28 @@
  *              than both sockets' buffers, so the handler is genuinely mid-response
  *   run        small runs on `default`, back to back, so one is in flight at
  *              every dispatcher restart; each must end `succeeded`
+ *   assistant  one real SSE response armed immediately before each flip; the
+ *              cutover waits for it to open and the verdict requires it to finish
  *
  * Env (both modes): WEB_URL, API_URL, CANARY_ORG, WORK_DIR, FIXTURE_DIR.
  *   setup: OPERATOR_TOKEN, BULK_ROWS, CANARY_MODE ("byo"|"auto"), CANARY_BYO_ROOT
- *   run:   MAX_SECONDS, ROUND_MS, DOC_PATHS, STREAM_SECONDS, DRAIN_IDLE_SECONDS, RUNS ("on"|"off")
+ *   run:   MAX_SECONDS, ROUND_MS, DOC_PATHS, STREAM_SECONDS, DRAIN_IDLE_SECONDS,
+ *          RUNS ("on"|"off"), ASSISTANT_STREAM ("on"|"off"), EXPECT_FLIPBACK ("1"|"0"),
+ *          INTERNAL_API_URL (private session cleanup when API_URL is public)
  * Exit (run): 0 pass · 1 failures · 3 inconclusive (no flip observed).
  */
 import http from "node:http";
+import https from "node:https";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+export function requestTransport(url) {
+  const protocol = new URL(url).protocol;
+  if (protocol === "https:") return https;
+  if (protocol === "http:") return http;
+  throw new Error(`unsupported protocol ${protocol}`);
+}
 
 // ---------------------------------------------------------------- pure parts
 // Exported for deploy-probe.test.mjs. Nothing below this line until `main`
@@ -182,13 +197,27 @@ function spans(flip, from, to) {
  * selector at the moment it opens; two builds are the stronger proof, and the
  * only one available when nobody marks the flip.
  */
-export function summarize({ tally, failures, builds, streams, runs, marks = [], start, end }) {
+export function summarize({ tally, failures, builds, streams, runs, assistantStreams = [], marks = [], start, end, expectFlipBack = false }) {
   const failed = Object.values(tally).reduce((n, c) => n + c.fail, 0);
   const streamBad = streams.filter((s) => !s.ok);
   const runBad = runs.filter((r) => r.state !== "succeeded");
+  const assistantBad = assistantStreams.filter((s) => !s.ok);
   const flip = marks.find((m) => m.name === "flip") ?? null;
+  const flipBack = marks.find((m) => m.name === "flip-back") ?? null;
+  const restored = marks.find((m) => m.name === "flip-restored") ?? null;
   const crossed = builds.length >= 2 || flip !== null;
-  const clean = failed === 0 && streamBad.length === 0 && runBad.length === 0;
+  const clean = failed === 0 && streamBad.length === 0 && runBad.length === 0 && assistantBad.length === 0;
+  const streamSpannedFlipBack = streams.some((s) => spans(flipBack, s.start, s.end));
+  const runSpannedFlipBack = runs.some((r) => spans(flipBack, r.submitted, r.finished));
+  const assistantSpannedFlipBack = assistantStreams.some((s) => spans(flipBack, s.start, s.end));
+  const flipBackChecks = {
+    flipBackMark: flipBack !== null,
+    candidateRestoredMark: restored !== null,
+    exportCrossedFlipBack: streamSpannedFlipBack,
+    runCrossedFlipBack: runSpannedFlipBack,
+    assistantCrossedFlipBack: assistantSpannedFlipBack,
+  };
+  const flipBackVerified = Object.values(flipBackChecks).every(Boolean);
   let outcome;
   let reason;
   if (!clean) {
@@ -197,15 +226,19 @@ export function summarize({ tally, failures, builds, streams, runs, marks = [], 
       failed ? `${String(failed)} failed request(s)` : null,
       streamBad.length ? `${String(streamBad.length)} broken stream(s)` : null,
       runBad.length ? `${String(runBad.length)} run(s) not succeeded` : null,
+      assistantBad.length ? `${String(assistantBad.length)} broken assistant stream(s)` : null,
     ]
       .filter(Boolean)
       .join(", ");
   } else if (!crossed) {
     outcome = "inconclusive";
     reason = `only ${String(builds.length)} build(s) served documents and no flip was marked — the cutover was not observed`;
+  } else if (expectFlipBack && !flipBackVerified) {
+    outcome = "inconclusive";
+    reason = `flip-back proof incomplete: ${Object.entries(flipBackChecks).filter(([, ok]) => !ok).map(([name]) => name).join(", ")}`;
   } else {
     outcome = "pass";
-    reason = `${flip ? "flip marked" : "no flip mark"}, ${String(builds.length)} build(s) observed, no failures`;
+    reason = `${flip ? "flip marked" : "no flip mark"}, ${String(builds.length)} build(s) observed, no failures${expectFlipBack ? "; export, run and assistant crossed flip-back and the candidate was restored" : ""}`;
   }
   // Every failure, grouped by what failed and in which phase. The raw list
   // below is capped at 50; a held asset re-fetched every 10s passes that in
@@ -236,12 +269,16 @@ export function summarize({ tally, failures, builds, streams, runs, marks = [], 
     // stream opened before the first round "span a build change" (pass-1).
     streamSpannedFlip: streams.some((s) => sawTwoBuilds(s.builds) || spans(flip, s.start, s.end)),
     runSpannedFlip: runs.some((r) => sawTwoBuilds(r.builds) || spans(flip, r.submitted, r.finished)),
+    assistantSpannedFlip: assistantStreams.some((s) => sawTwoBuilds(s.builds) || spans(flip, s.start, s.end)),
+    flipBackVerified: expectFlipBack ? flipBackVerified : null,
+    flipBackChecks: expectFlipBack ? flipBackChecks : null,
     tally,
     failures: failures.slice(0, 50).map((f) => ({ ...f, phase: f.t ? phaseAt(marks, f.t) : null })),
     failuresTruncated: Math.max(0, failures.length - 50),
     failureGroups: [...groups.values()],
     streams: streams.map((s) => ({ ...s, phase: at(s.end) })),
     runs: runs.map((r) => ({ ...r, phase: at(r.finished) })),
+    assistantStreams: assistantStreams.map((s) => ({ ...s, phase: at(s.end) })),
   };
 }
 
@@ -312,6 +349,7 @@ export function judge(verdict, openTickets = []) {
   const groups = (verdict.failureGroups ?? []).map((g) => classify("group", g, g.count));
   const grouped = groups.reduce((n, g) => n + g.count, 0);
   const streams = (verdict.streams ?? []).map((s) => (s.ok ? { ...s, knownGap: null, excused: false } : classify("stream", s, 1)));
+  const assistantStreams = (verdict.assistantStreams ?? []).map((s) => ({ ...s, knownGap: null, excused: false }));
   const runs = (verdict.runs ?? []).map((r) => (r.state === "succeeded" ? { ...r, knownGap: null, excused: false } : classify("run", r, 1)));
 
   // Failures no group accounts for (a verdict from before the groups existed)
@@ -319,13 +357,14 @@ export function judge(verdict, openTickets = []) {
   const loose = Math.max(0, totalFailed - grouped);
   const failedLeft = groups.filter((g) => !g.excused).reduce((n, g) => n + g.count, 0) + loose;
   const streamsLeft = streams.filter((s) => !s.ok && !s.excused).length;
+  const assistantLeft = assistantStreams.filter((s) => !s.ok).length;
   const runsLeft = runs.filter((r) => r.state !== "succeeded" && !r.excused).length;
   const excusedBy = [...known.values()].filter((k) => k.open).map((k) => `#${String(k.ticket)}`);
   const crossed = verdict.crossed ?? (verdict.builds?.length >= 2 || (verdict.marks ?? []).some((m) => m.name === "flip"));
 
   let { outcome, reason } = verdict;
   if (outcome === "fail") {
-    if (failedLeft + streamsLeft + runsLeft === 0) {
+    if (failedLeft + streamsLeft + assistantLeft + runsLeft === 0) {
       outcome = crossed ? "known-gaps" : "inconclusive";
       reason = crossed
         ? `every failure is a known gap with an open ticket (${excusedBy.join(", ")})`
@@ -334,6 +373,7 @@ export function judge(verdict, openTickets = []) {
       reason = [
         failedLeft ? `${String(failedLeft)} failed request(s)` : null,
         streamsLeft ? `${String(streamsLeft)} broken stream(s)` : null,
+        assistantLeft ? `${String(assistantLeft)} broken assistant stream(s)` : null,
         runsLeft ? `${String(runsLeft)} run(s) not succeeded` : null,
       ]
         .filter(Boolean)
@@ -341,11 +381,16 @@ export function judge(verdict, openTickets = []) {
       reason += excusedBy.length ? ` that no open known-gap ticket covers (more excused by ${excusedBy.join(", ")})` : " that no open known-gap ticket covers";
     }
   }
-  return { ...verdict, outcome, reason, failureGroups: groups, streams, runs, knownGaps: [...known.values()] };
+  if (verdict.keyRevoked === false || verdict.assistantSessionRevoked === false) {
+    outcome = "fail";
+    reason = verdict.keyRevoked === false ? "the probe key was not revoked" : "the assistant session was not revoked";
+  }
+  return { ...verdict, outcome, reason, failureGroups: groups, streams, assistantStreams, runs, knownGaps: [...known.values()] };
 }
 
 /** The exit code for a verdict, shared with deploy-probe.sh's reading of it. */
 export function exitCodeFor(verdict) {
+  if (verdict.keyRevoked === false || verdict.assistantSessionRevoked === false) return 1;
   return { pass: 0, "known-gaps": 0, fail: 1, inconclusive: 3 }[verdict.outcome] ?? 2;
 }
 
@@ -368,7 +413,11 @@ export function renderReport(v) {
     "",
     `**Streams:** ${String(v.streams.length)} — ${v.streams.filter((s) => s.ok).length} complete; one spanned the flip: ${v.streamSpannedFlip ? "yes" : "no"}`,
     `**Runs:** ${String(v.runs.length)} — ${String(v.runs.filter((r) => r.state === "succeeded").length)} succeeded; one spanned the flip: ${v.runSpannedFlip ? "yes" : "no"}`,
+    `**Assistant streams:** ${String(v.assistantStreams?.length ?? 0)} — ${String((v.assistantStreams ?? []).filter((s) => s.ok).length)} complete; one spanned the flip: ${v.assistantSpannedFlip ? "yes" : "no"}`,
   ];
+  if (v.flipBackChecks) {
+    lines.push(`**Flip-back proof:** ${v.flipBackVerified ? "passed" : "incomplete"} — ${Object.entries(v.flipBackChecks).map(([name, ok]) => `${name}=${ok ? "yes" : "no"}`).join(", ")}`);
+  }
   if (v.knownGaps?.length) {
     lines.push("", "**Known gaps seen** (scripts/ci/deploy-probe.mjs `KNOWN_GAPS`):");
     for (const k of v.knownGaps) {
@@ -382,12 +431,14 @@ export function renderReport(v) {
     for (const g of groups) lines.push(`| ${g.check} | ${[String(g.status), g.error].filter(Boolean).join(" ")}${tag(g)} | ${String(g.phase)} | ${String(g.count)} | ${String(g.first).slice(11, 19)} → ${String(g.last).slice(11, 19)} | \`${String(g.targets[0] ?? "")}\` |`);
   }
   const badStreams = v.streams.filter((s) => !s.ok);
+  const badAssistantStreams = (v.assistantStreams ?? []).filter((s) => !s.ok);
   const badRuns = v.runs.filter((r) => r.state !== "succeeded");
-  if (v.failures.length || badStreams.length || badRuns.length) {
+  if (v.failures.length || badStreams.length || badAssistantStreams.length || badRuns.length) {
     lines.push("", "<details><summary>Failures</summary>", "", "```");
     for (const f of v.failures) lines.push(`${f.t ?? ""} [${f.phase ?? "?"}] ${f.check} ${f.target ?? ""} → ${String(f.status)} ${f.error ?? ""} (page build ${String(f.build)})`);
     if (v.failuresTruncated) lines.push(`… and ${String(v.failuresTruncated)} more`);
     for (const s of badStreams) lines.push(`stream ${s.start} → ${String(s.end)} [${String(s.phase ?? "?")}]: ${String(s.bytes)}/${String(s.expected)} bytes, ${String(s.error)}${tag(s)}`);
+    for (const s of badAssistantStreams) lines.push(`assistant ${s.start} → ${String(s.end)} [${String(s.phase ?? "?")}]: ${String(s.events)} events, ${String(s.error)}`);
     for (const r of badRuns) lines.push(`run ${String(r.job)} submitted ${r.submitted} [${String(r.phase ?? "?")}]: ${r.state} ${r.error ?? ""}${tag(r)}`);
     lines.push("```", "", "</details>");
   }
@@ -408,7 +459,7 @@ const now = () => new Date().toISOString();
 function fresh(url, { method = "GET", headers = {}, body, timeoutMs = 10_000 } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const req = http.request(url, { method, agent: false, headers: { connection: "close", ...headers } }, (res) => {
+    const req = requestTransport(url).request(url, { method, agent: false, headers: { connection: "close", ...headers } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () =>
@@ -450,6 +501,27 @@ export async function checkCustomerDataset(base, org, key) {
     : { status: result.status, error: "customer dataset read failed" };
 }
 
+export async function revokeAssistantSession(base, token) {
+  const response = await fresh(`${base}/internal/web/session`, {
+    method: "DELETE",
+    headers: { authorization: `Session ${token}` },
+  });
+  return response.status === 204;
+}
+
+export async function revokeStaleKeys(base, org, token) {
+  const listed = await call(base, "GET", `/v1/orgs/${encodeURIComponent(org)}/api-keys`, token);
+  if (listed.status >= 300) throw new Error(`list stale canary keys: ${String(listed.status)} ${listed.text}`);
+  let count = 0;
+  for (const key of listed.json?.keys ?? []) {
+    if (key.revoked_at) continue;
+    const revoked = await call(base, "DELETE", `/v1/orgs/${encodeURIComponent(org)}/api-keys/${key.id}`, token);
+    if (revoked.status >= 300) throw new Error(`revoke stale canary key ${key.id}: ${String(revoked.status)} ${revoked.text}`);
+    count += 1;
+  }
+  return count;
+}
+
 function multipartCsv(filename, content) {
   const boundary = `zdprobe${String(Date.now())}`;
   const body = Buffer.concat([
@@ -482,7 +554,7 @@ export function readSlowly(url, { headers = {}, streamMs, stopping, onChunk = ()
       s.end ??= now();
       resolve(s);
     };
-    const req = http.request(url, { agent: false, headers: { connection: "close", ...headers } }, (res) => {
+    const req = requestTransport(url).request(url, { agent: false, headers: { connection: "close", ...headers } }, (res) => {
       s.status = res.statusCode;
       s.expected = Number(res.headers["content-length"] ?? 0) || null;
       const rate = Math.max(16 * 1024, (s.expected ?? 8 * 1024 * 1024) / (streamMs / 1000));
@@ -539,6 +611,80 @@ export function readSlowly(url, { headers = {}, streamMs, stopping, onChunk = ()
   });
 }
 
+export function readAssistant(url, { headers = {}, payload, stopping = () => false, onOpen = () => {}, onEvent = () => {}, idleMs = 300_000, drainIdleMs = 30_000 }) {
+  const s = { start: now(), end: null, status: null, events: 0, textBytes: 0, done: false, ok: false, error: null };
+  return new Promise((resolve) => {
+    let opened = false;
+    let tighten = null;
+    const open = () => {
+      if (opened) return;
+      opened = true;
+      onOpen();
+    };
+    const done = () => {
+      clearInterval(tighten);
+      s.end ??= now();
+      resolve(s);
+    };
+    const body = Buffer.from(JSON.stringify(payload));
+    const req = requestTransport(url).request(url, {
+      method: "POST",
+      agent: false,
+      headers: { connection: "close", "content-type": "application/json", "content-length": String(body.length), ...headers },
+    }, (res) => {
+      open();
+      s.status = res.statusCode;
+      let buffered = "";
+      res.on("data", (chunk) => {
+        buffered += chunk.toString("utf8");
+        for (;;) {
+          const end = buffered.indexOf("\n\n");
+          if (end < 0) break;
+          const frame = buffered.slice(0, end);
+          buffered = buffered.slice(end + 2);
+          const lines = frame.split("\n");
+          const name = lines.find((line) => line.startsWith("event: "))?.slice(7);
+          if (!name) continue;
+          const raw = lines.filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+          let data = null;
+          try { data = raw ? JSON.parse(raw) : null; } catch { s.error ??= "invalid SSE JSON"; }
+          s.events += 1;
+          if (name === "text") s.textBytes += Buffer.byteLength(data?.delta ?? "");
+          if (name === "done") s.done = true;
+          if (name === "error") s.error ??= data?.message ?? "assistant error event";
+          onEvent();
+        }
+      });
+      res.on("end", () => {
+        s.end = now();
+        s.ok = res.statusCode === 200 && res.complete && s.done && !s.error;
+        if (!s.ok) s.error ??= `incomplete assistant stream: status ${String(res.statusCode)}, ${String(s.events)} events, done=${s.done}`;
+        done();
+      });
+      res.on("aborted", () => { s.error ??= "aborted mid-response"; });
+      res.on("error", (error) => { s.error ??= error.code ?? error.message; });
+      res.on("close", () => {
+        if (!res.complete) s.error ??= "closed mid-response";
+        done();
+      });
+    });
+    let drained = false;
+    req.setTimeout(idleMs, () => req.destroy(new Error(drained ? `assistant idle ${String(drainIdleMs / 1000)}s after stop` : `assistant idle ${String(idleMs / 1000)}s`)));
+    tighten = setInterval(() => {
+      if (!stopping()) return;
+      clearInterval(tighten);
+      drained = true;
+      req.setTimeout(drainIdleMs);
+    }, 250);
+    req.on("error", (error) => {
+      open();
+      s.error ??= error.code ?? error.message;
+      done();
+    });
+    req.end(body);
+  });
+}
+
 const TERMINAL = new Set(["succeeded", "failed", "canceled"]);
 
 async function settle(base, token, org, ds, ids, deadlineMs, label) {
@@ -577,6 +723,9 @@ async function setup() {
   const FIX = env("FIXTURE_DIR", "/probe");
   const WORK = env("WORK_DIR", "/work");
   const BULK_ROWS = Number(env("BULK_ROWS", "100000"));
+  const ROLE = env("PROBE_KEY_ROLE", "admin");
+  const ASSISTANT = env("ASSISTANT_STREAM", "off") === "on";
+  if (!["admin", "viewer"].includes(ROLE)) throw new Error(`PROBE_KEY_ROLE must be admin or viewer, not ${ROLE}`);
   if (!OP) throw new Error("OPERATOR_TOKEN is not set");
   const deadline = Date.now() + Number(env("SETUP_SECONDS", "3000")) * 1000;
   const log = (m) => console.log(`[setup ${now()}] ${m}`);
@@ -659,21 +808,47 @@ async function setup() {
     }
   }
 
+  const staleKeys = await revokeStaleKeys(API, ORG, OP);
+  if (staleKeys) log(`revoked ${String(staleKeys)} stale canary key(s)`);
+
   const minted = await call(API, "POST", `/v1/orgs/${ORG}/api-keys`, OP, { role: "admin" });
   if (minted.status >= 300 || !minted.json?.key) throw new Error(`mint key: ${String(minted.status)} ${minted.text}`);
   const KEY = minted.json.key;
   const keyId = String(minted.json.id);
   log(`minted probe key ${keyId}`);
 
-  // From here a failure must take the key with it: the probe container that
-  // would revoke it never starts when setup exits non-zero, and seed-4 left an
-  // admin key live in the canary org exactly that way.
+  // From here a failure must take every minted key with it: the probe container
+  // never starts when setup exits non-zero. Production gets a viewer key after
+  // seeding, and its admin seed key is revoked before the probe starts.
+  let probeKey = KEY;
+  let probeKeyId = keyId;
+  let sessionToken = null;
   try {
     const { exportId, exportRows } = await seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadline, log });
-    writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: KEY, keyId, exportId, exportRows }));
+    if (ROLE === "viewer") {
+      const mintedProbe = await call(API, "POST", `/v1/orgs/${ORG}/api-keys`, OP, { role: ROLE });
+      if (mintedProbe.status >= 300 || !mintedProbe.json?.key) throw new Error(`mint viewer key: ${String(mintedProbe.status)} ${mintedProbe.text}`);
+      probeKey = mintedProbe.json.key;
+      probeKeyId = String(mintedProbe.json.id);
+      const revoked = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${keyId}`, OP);
+      if (revoked.status >= 300) throw new Error(`revoke admin seed key: ${String(revoked.status)} ${revoked.text}`);
+      log(`admin seed key revoked; minted viewer probe key ${probeKeyId}`);
+    }
+    if (ASSISTANT) {
+      const issued = await call(API, "POST", "/internal/web/deploy-probe/session", OP);
+      if (issued.status !== 201 || !issued.json?.session_token) throw new Error(`assistant session: ${String(issued.status)} ${issued.text}`);
+      sessionToken = issued.json.session_token;
+      log("short-lived viewer session issued for the assistant stream");
+    }
+    writeFileSync(join(WORK, "probe.json"), JSON.stringify({ org: ORG, key: probeKey, keyId: probeKeyId, keyRole: ROLE, exportId, exportRows, sessionToken }));
   } catch (e) {
+    if (sessionToken) await revokeAssistantSession(API, sessionToken);
     const r = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${keyId}`, OP);
-    log(`setup failed; revoking probe key ${keyId}: ${String(r.status)}`);
+    log(`setup failed; revoking seed key ${keyId}: ${String(r.status)}`);
+    if (probeKeyId !== keyId) {
+      const revoked = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${probeKeyId}`, OP);
+      log(`setup failed; revoking viewer key ${probeKeyId}: ${String(revoked.status)}`);
+    }
     throw e;
   }
   log("ready");
@@ -779,6 +954,8 @@ async function seedCanary({ API, ORG, FIX, KEY, BULK_ROWS, datasets, yaml, deadl
 
 async function run() {
   const WEB = env("WEB_URL", "http://er-web:3000");
+  const API = env("API_URL", "http://er-api:8000");
+  const CONTROL_API = env("INTERNAL_API_URL", "http://er-api:8000");
   const WORK = env("WORK_DIR", "/work");
   const STOP = join(WORK, "stop");
   const MAX_MS = Number(env("MAX_SECONDS", "5400")) * 1000;
@@ -787,7 +964,9 @@ async function run() {
   const STREAM_MS = Number(env("STREAM_SECONDS", "1200")) * 1000;
   const DRAIN_IDLE_MS = Number(env("DRAIN_IDLE_SECONDS", "30")) * 1000;
   const RUNS = env("RUNS", "on") === "on";
-  const { org: ORG, key: KEY, keyId, exportId } = JSON.parse(readFileSync(join(WORK, "probe.json"), "utf8"));
+  const ASSISTANT = env("ASSISTANT_STREAM", "off") === "on";
+  const EXPECT_FLIPBACK = env("EXPECT_FLIPBACK", "0") === "1";
+  const { org: ORG, key: KEY, keyId, keyRole = "admin", exportId, sessionToken } = JSON.parse(readFileSync(join(WORK, "probe.json"), "utf8"));
   const auth = { authorization: `Bearer ${KEY}` };
   const start = now();
   const t0 = Date.now();
@@ -810,7 +989,7 @@ async function run() {
   const streams = [];
   const streamTask = (async () => {
     if (!exportId) return;
-    const url = `${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
+    const url = `${API}/v1/orgs/${ORG}/datasets/${STREAM_DS}/exports/${exportId}/download`;
     while (!stopping()) {
       const builds = currentBuild ? [currentBuild] : [];
       const onChunk = () => {
@@ -831,7 +1010,7 @@ async function run() {
       n += 1;
       const stamp = new Date().toISOString().replace("T", " ").slice(0, 19);
       const record1 = { crm_id: "C001", first_name: "Robert", last_name: "Chen", email_address: "robert.chen@example.com", phone: `(628) 555-${String(1000 + (n % 9000))}`, street_address: "1420 Judah Street Apt 5", city: "San Francisco", state: "CA", zip: "94107", dob: "1985-03-14", last_modified: stamp };
-      const r = await call(WEB, "POST", `/v1/orgs/${ORG}/datasets/default/records/ingest`, KEY, { source: "crm", records: [record1] }, { "idempotency-key": `zd-probe-${start}-${String(n)}` });
+      const r = await call(API, "POST", `/v1/orgs/${ORG}/datasets/default/records/ingest`, KEY, { source: "crm", records: [record1] }, { "idempotency-key": `zd-probe-${start}-${String(n)}` });
       if (r.status !== 202 || !r.json?.job?.id) {
         runs.push({ job: null, submitted: now(), state: `submit ${String(r.status)}`, error: r.text ?? r.error });
         await sleep(10_000);
@@ -842,7 +1021,7 @@ async function run() {
       const deadline = Date.now() + 1_800_000;
       for (;;) {
         await sleep(5000);
-        const j = await call(WEB, "GET", `/v1/orgs/${ORG}/datasets/default/jobs/${rec.job}`, KEY);
+        const j = await call(API, "GET", `/v1/orgs/${ORG}/datasets/default/jobs/${rec.job}`, KEY);
         if (j.json?.state) rec.state = j.json.state;
         if (currentBuild && !rec.builds.includes(currentBuild)) rec.builds.push(currentBuild);
         if (TERMINAL.has(rec.state)) {
@@ -855,6 +1034,40 @@ async function run() {
           break;
         }
       }
+    }
+  })();
+
+  // Each cutover arms one assistant request and waits for its response to open.
+  const assistantStreams = [];
+  const assistantTasks = [];
+  const assistantTask = (async () => {
+    if (!ASSISTANT) return;
+    let seen = 0;
+    while (!stopping()) {
+      const file = join(WORK, "marks");
+      const marks = existsSync(file) ? parseMarks(readFileSync(file, "utf8")) : [];
+      while (seen < marks.length) {
+        const index = seen + 1;
+        const arm = marks[seen];
+        seen += 1;
+        if (arm.name !== "assistant-arm") continue;
+        const builds = currentBuild ? [currentBuild] : [];
+        const task = (async () => {
+          const s = await readAssistant(`${WEB}/api/orgs/${ORG}/datasets/default/assistant`, {
+            headers: { cookie: `er_session=${sessionToken}`, origin: new URL(WEB).origin },
+            payload: { messages: [{ role: "user", content: "For this deployment resilience check, give a detailed explanation of how entity resolution identifies duplicate records and survives a blue/green deployment." }] },
+            stopping,
+            onOpen: () => writeFileSync(join(WORK, `assistant-ready-${String(index)}`), now()),
+            onEvent: () => {
+              if (currentBuild && !builds.includes(currentBuild)) builds.push(currentBuild);
+            },
+            drainIdleMs: DRAIN_IDLE_MS,
+          });
+          assistantStreams.push({ ...s, arm, builds });
+        })();
+        assistantTasks.push(task);
+      }
+      await sleep(100);
     }
   })();
 
@@ -900,7 +1113,7 @@ async function run() {
     record("healthz", "/api/healthz", await fresh(`${WEB}/api/healthz`));
     if (Date.now() - lastV1 > 2000) {
       lastV1 = Date.now();
-      record("v1", "dataset", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/default`, { headers: auth }));
+      record("v1", "dataset", await fresh(`${API}/v1/orgs/${ORG}/datasets/default`, { headers: auth }));
     }
     if (Date.now() - lastLake > 5000) {
       lastLake = Date.now();
@@ -909,7 +1122,7 @@ async function run() {
       // reading `default` failed reads AND runs whether or not a deploy was
       // happening (#1742). A deploy's own lake_migrate on `stream` still
       // meets these reads, which is the collision a customer would see.
-      record("v1-lake", "golden-records", await fresh(`${WEB}/v1/orgs/${ORG}/datasets/${STREAM_DS}/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
+      record("v1-lake", "golden-records", await fresh(`${API}/v1/orgs/${ORG}/datasets/${STREAM_DS}/golden-records?limit=5`, { headers: auth, timeoutMs: 30_000 }));
     }
     if (Date.now() - lastLog > 30_000) {
       lastLog = Date.now();
@@ -919,19 +1132,28 @@ async function run() {
     await sleep(Math.max(0, ROUND_MS - (Date.now() - roundStart)));
   }
 
-  console.log(`[run ${now()}] stop received; draining the stream and the in-flight run`);
-  await Promise.all([streamTask, runTask]);
+  console.log(`[run ${now()}] stop received; draining exports, runs and assistant streams`);
+  await Promise.all([streamTask, runTask, assistantTask]);
+  await Promise.all(assistantTasks);
 
   // The first release introduces this Service. Read it after the previous
   // colour has retired, using the same short-lived key as the rest of the probe.
   if (env("CHECK_CUSTOMER_API", "0") === "1") {
-    record("customer-api", "dataset", await checkCustomerDataset("http://er-customer-api:8001", ORG, KEY));
+    record("customer-api", "dataset", await checkCustomerDataset(env("CUSTOMER_API_URL", "http://er-customer-api:8001"), ORG, KEY));
   }
   const marksFile = join(WORK, "marks");
   const marks = existsSync(marksFile) ? parseMarks(readFileSync(marksFile, "utf8")) : [];
-  const verdict = summarize({ tally, failures, builds: [...buildMap.values()], streams, runs, marks, start, end: now() });
-  const revoke = await call(env("API_URL", "http://er-api:8000"), "DELETE", `/v1/orgs/${ORG}/api-keys/${String(keyId)}`, KEY);
-  verdict.keyRevoked = revoke.status >= 200 && revoke.status < 300;
+  const verdict = summarize({ tally, failures, builds: [...buildMap.values()], streams, runs, assistantStreams, marks, start, end: now(), expectFlipBack: EXPECT_FLIPBACK });
+  verdict.org = ORG;
+  verdict.keyId = keyId;
+  verdict.keyRole = keyRole;
+  if (sessionToken) verdict.assistantSessionRevoked = await revokeAssistantSession(CONTROL_API, sessionToken);
+  if (keyRole === "viewer") {
+    verdict.keyRevoked = false;
+  } else {
+    const revoke = await call(API, "DELETE", `/v1/orgs/${ORG}/api-keys/${String(keyId)}`, KEY);
+    verdict.keyRevoked = revoke.status >= 200 && revoke.status < 300;
+  }
   writeFileSync(join(WORK, "verdict.json"), JSON.stringify(verdict, null, 2));
   console.log(`PROBE_VERDICT ${JSON.stringify(verdict)}`);
   return exitCodeFor(verdict);

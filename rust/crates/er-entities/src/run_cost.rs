@@ -75,6 +75,31 @@ impl RunCost {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            job_id: row.try_get("job_id")?,
+            task_instance_id: row.try_get("task_instance_id")?,
+            task_id: row.try_get("task_id")?,
+            resource_class: row.try_get("resource_class")?,
+            node_name: row.try_get("node_name")?,
+            attempt_state: row.try_get("attempt_state")?,
+            billing_period: row.try_get("billing_period")?,
+            wait_seconds: row.try_get("wait_seconds")?,
+            run_seconds: row.try_get("run_seconds")?,
+            allocated_usd: row.try_get("allocated_usd")?,
+            billed_usd: row.try_get("billed_usd")?,
+            billed_as_of: row.try_get("billed_as_of")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -144,28 +169,11 @@ RETURNING id, org_id, dataset_id, job_id, task_instance_id, task_id, resource_cl
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::RunCost {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_instance_id: row.get("task_instance_id"),
-                task_id: row.get("task_id"),
-                resource_class: row.get("resource_class"),
-                node_name: row.get("node_name"),
-                attempt_state: row.get("attempt_state"),
-                billing_period: row.get("billing_period"),
-                wait_seconds: row.get("wait_seconds"),
-                run_seconds: row.get("run_seconds"),
-                allocated_usd: row.get("allocated_usd"),
-                billed_usd: row.get("billed_usd"),
-                billed_as_of: row.get("billed_as_of"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::RunCost::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -195,27 +203,10 @@ ORDER BY id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::RunCost {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                task_instance_id: row.get("task_instance_id"),
-                task_id: row.get("task_id"),
-                resource_class: row.get("resource_class"),
-                node_name: row.get("node_name"),
-                attempt_state: row.get("attempt_state"),
-                billing_period: row.get("billing_period"),
-                wait_seconds: row.get("wait_seconds"),
-                run_seconds: row.get("run_seconds"),
-                allocated_usd: row.get("allocated_usd"),
-                billed_usd: row.get("billed_usd"),
-                billed_as_of: row.get("billed_as_of"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::RunCost::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

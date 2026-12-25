@@ -933,8 +933,7 @@
                       }
                     ]
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1036,8 +1035,7 @@
                   "pod_uid": {
                     "type": "string"
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1195,8 +1193,7 @@
                       }
                     ]
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -1320,8 +1317,7 @@
                   "pod_uid": {
                     "type": "string"
                   }
-                },
-                "additionalProperties": false
+                }
               }
             }
           },
@@ -3184,6 +3180,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error501"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           },
           "default": {
             "description": "Application error. Request-extractor or infrastructure rejections may use a different body.",
@@ -20580,7 +20579,7 @@
       },
       "AwsPrincipalItem": {
         "type": "object",
-        "description": "`GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's\nrole must trust. The trust policy allows `sts:AssumeRole` to `principal`\nwhen `sts:ExternalId` equals the connection's `external_id` and\n`aws:PrincipalArn` is like `principal_arn_like`.",
+        "description": "`GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's\nrole must trust. The trust policy allows `sts:AssumeRole` to `principal`\nwhen `sts:ExternalId` equals the connection's `external_id`.",
         "required": [
           "principal",
           "principal_arn_like"
@@ -20588,11 +20587,12 @@
         "properties": {
           "principal": {
             "type": "string",
-            "description": "The trust policy's `Principal.AWS`: this deployment's AWS account, as\n`arn:aws:iam::<account>:root`."
+            "description": "The trust policy's `Principal.AWS`: the one role this deployment\nassumes a customer's role from, e.g.\n`arn:aws:iam::<account>:role/er-prod-connector-pod`."
           },
           "principal_arn_like": {
             "type": "string",
-            "description": "The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this\ndeployment's own roles in that account, e.g.\n`arn:aws:iam::<account>:role/er-prod-*`."
+            "description": "Deprecated: always equal to `principal`. It was the `aws:PrincipalArn`\npattern a trust policy that trusted the whole account had to narrow\nwith; a policy that trusts `principal` directly needs no such\ncondition, and one written the older way still names only this role.",
+            "deprecated": true
           }
         }
       },
@@ -21793,7 +21793,7 @@
         "properties": {
           "detail": {
             "type": "string",
-            "description": "What happened, in words: statuses and error classes, never a\ncredential or a raw provider response."
+            "description": "What happened, in words: statuses, error classes and the action a\nprovider refused, never a credential or a raw provider response."
           },
           "id": {
             "type": "string"
@@ -23282,7 +23282,7 @@
               "string",
               "null"
             ],
-            "description": "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4)."
+            "description": "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4)."
           },
           "trace_context": {
             "type": [
@@ -26011,7 +26011,7 @@
       },
       "ResumeAccepted": {
         "type": "object",
-        "description": "A resumed job, requeued: the body of `POST …/jobs/{job_id}/resume`.",
+        "description": "A fresh planning job accepted for a resume: the body of `POST …/jobs/{job_id}/resume`.",
         "required": [
           "job_id",
           "state"
@@ -27803,7 +27803,7 @@
             "description": "Row updated."
           },
           "upstream": {
-            "description": "Upstream task_ids, a UI projection of the compiled edges."
+            "description": "Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph."
           }
         }
       },

@@ -97,9 +97,7 @@ export function WebhooksContent({ org }: { org: string }) {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="webhooks-page">
       <Card data-testid="webhooks-subscriptions">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Subscriptions
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Subscriptions</CardTitle>
           <CardDescription>
             Each delivery is signed with the subscription&apos;s HMAC-SHA256 secret in an{" "}
             <span className="font-mono text-xs">X-ER-Signature</span> header, so a receiver can
@@ -117,7 +115,7 @@ export function WebhooksContent({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[36rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-1.5 font-medium">URL</th>
                   <th className="py-1.5 pr-4 font-medium">Events</th>
                   {isAdmin && <th className="py-1.5 pr-4 font-medium" />}
@@ -168,9 +166,7 @@ export function WebhooksContent({ org }: { org: string }) {
       {isAdmin && (
         <Card data-testid="webhooks-new">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Subscribe
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Subscribe</CardTitle>
             <CardDescription>
               The events below are the ones this system actually emits. That list is served by the
               server rather than written here, so a subscription cannot name an event that will
@@ -264,9 +260,7 @@ export function WebhooksContent({ org }: { org: string }) {
 
       <Card data-testid="webhooks-deliveries">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Deliveries
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Deliveries</CardTitle>
           <CardDescription>
             Every event is recorded before any network call, so a receiver that was briefly
             unreachable gets it late rather than never. Six attempts with backoff spans about ten
@@ -325,7 +319,7 @@ export function WebhooksContent({ org }: { org: string }) {
             ) : (
               <table className="w-full min-w-[48rem] text-sm">
                 <thead>
-                  <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                  <tr className="text-muted-foreground border-b text-left text-xs">
                     <th className="px-4 py-1.5 font-medium">Event</th>
                     <th className="py-1.5 pr-4 font-medium">To</th>
                     <th className="py-1.5 pr-4 font-medium">State</th>

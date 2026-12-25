@@ -15,7 +15,7 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/resources",
-  title: "Resources",
+  title: "Salesforce Data Quality Guides",
   description:
     "Guides, blog posts, developer docs and an ROI calculator for the people who look after Salesforce and CRM data.",
 });

@@ -112,7 +112,7 @@ export function FieldHistory({
         </ul>
       )}
 
-      <p className="text-muted-foreground text-[11px]">
+      <p className="text-muted-foreground text-xs">
         Restoring sets the value as an override — it is audited like any edit, and nothing in the
         past is rewritten.
       </p>

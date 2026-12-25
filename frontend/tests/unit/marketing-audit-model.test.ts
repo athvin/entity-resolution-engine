@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  progressOf,
+  momentAt,
+  AUDIT_MOMENTS,
   AI_FLOOR,
   AUDIT_POSTER,
   AUDIT_START,
@@ -392,6 +395,45 @@ describe("the home audit", () => {
   // The status line is the film's narration for a screen reader, so every
   // moment says something, and nothing claims the product flagged the record
   // by itself: the person auditing finds it.
+  it("scrolls through every scene in order and ends on the poster", () => {
+    expect(AUDIT_MOMENTS.map((moment) => moment.scene)).toEqual([
+      "zone",
+      "call",
+      "call",
+      "called",
+      "audit",
+      "audit",
+      "unmerged",
+      "holds",
+    ]);
+    expect(AUDIT_MOMENTS.at(-1)).toEqual(AUDIT_POSTER);
+    expect(momentAt(-1)).toBe(0);
+    expect(momentAt(2)).toBe(AUDIT_MOMENTS.length - 1);
+    // Where the rail sends the reader is the step it names.
+    for (const step of [0, 1, 2, 3])
+      expect(stepOf(AUDIT_MOMENTS[momentAt(progressOf(step))]?.scene ?? "zone")).toBe(step);
+  });
+
+  it("scrolling keeps a visitor's own calls and never undoes what they did ahead of it", () => {
+    const scrub = (state: AuditState, moment: number, from: number) =>
+      reduceAudit(state, { type: "scrub", moment, from, touched: true });
+    const kept = reduceAudit(AUDIT_MOMENTS[1] ?? AUDIT_START, {
+      type: "decide",
+      pair: "meridian",
+      call: "apart",
+    });
+    expect(scrub(kept, 3, 1)).toBe(kept);
+    const later = scrub(kept, 4, 3);
+    expect(later.calls).toContainEqual(
+      expect.objectContaining({ pair: "meridian", call: "apart" }),
+    );
+    const split = reduceAudit(reduceAudit(later, { type: "tick", ticked: true }), {
+      type: "unmerge",
+    });
+    expect(scrub(split, 5, 4)).toBe(split);
+    expect(scrub(split, 0, 1)).toEqual(AUDIT_START);
+  });
+
   it("narrates every moment without claiming an automatic flag", () => {
     for (const state of everyFrame()) {
       const status = statusAt(state);

@@ -165,6 +165,39 @@ impl AiAdjudication {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            job_id: row.try_get("job_id")?,
+            run_id: row.try_get("run_id")?,
+            review_id: row.try_get("review_id")?,
+            rec_a_key: row.try_get("rec_a_key")?,
+            rec_b_key: row.try_get("rec_b_key")?,
+            match_probability: row.try_get("match_probability")?,
+            review_created_at: row.try_get("review_created_at")?,
+            outcome: row.try_get("outcome")?,
+            verdict: row.try_get("verdict")?,
+            confidence: row.try_get("confidence")?,
+            reasoning: row.try_get("reasoning")?,
+            abstention: row.try_get("abstention")?,
+            model: row.try_get("model")?,
+            input_tokens: row.try_get("input_tokens")?,
+            output_tokens: row.try_get("output_tokens")?,
+            resolution: row.try_get("resolution")?,
+            action_id: row.try_get("action_id")?,
+            decided_by: row.try_get("decided_by")?,
+            overridden_by: row.try_get("overridden_by")?,
+            overridden_at: row.try_get("overridden_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -246,36 +279,11 @@ RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_ke
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AiAdjudication {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                run_id: row.get("run_id"),
-                review_id: row.get("review_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                match_probability: row.get("match_probability"),
-                review_created_at: row.get("review_created_at"),
-                outcome: row.get("outcome"),
-                verdict: row.get("verdict"),
-                confidence: row.get("confidence"),
-                reasoning: row.get("reasoning"),
-                abstention: row.get("abstention"),
-                model: row.get("model"),
-                input_tokens: row.get("input_tokens"),
-                output_tokens: row.get("output_tokens"),
-                resolution: row.get("resolution"),
-                action_id: row.get("action_id"),
-                decided_by: row.get("decided_by"),
-                overridden_by: row.get("overridden_by"),
-                overridden_at: row.get("overridden_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AiAdjudication::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -308,36 +316,11 @@ WHERE org_id = $1 AND dataset_id = $2 AND review_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AiAdjudication {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                run_id: row.get("run_id"),
-                review_id: row.get("review_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                match_probability: row.get("match_probability"),
-                review_created_at: row.get("review_created_at"),
-                outcome: row.get("outcome"),
-                verdict: row.get("verdict"),
-                confidence: row.get("confidence"),
-                reasoning: row.get("reasoning"),
-                abstention: row.get("abstention"),
-                model: row.get("model"),
-                input_tokens: row.get("input_tokens"),
-                output_tokens: row.get("output_tokens"),
-                resolution: row.get("resolution"),
-                action_id: row.get("action_id"),
-                decided_by: row.get("decided_by"),
-                overridden_by: row.get("overridden_by"),
-                overridden_at: row.get("overridden_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AiAdjudication::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The dataset's newest judged pair in queue order — where the next ai_review job resumes. None means no pair has been judged yet.
@@ -365,36 +348,11 @@ LIMIT 1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AiAdjudication {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                run_id: row.get("run_id"),
-                review_id: row.get("review_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                match_probability: row.get("match_probability"),
-                review_created_at: row.get("review_created_at"),
-                outcome: row.get("outcome"),
-                verdict: row.get("verdict"),
-                confidence: row.get("confidence"),
-                reasoning: row.get("reasoning"),
-                abstention: row.get("abstention"),
-                model: row.get("model"),
-                input_tokens: row.get("input_tokens"),
-                output_tokens: row.get("output_tokens"),
-                resolution: row.get("resolution"),
-                action_id: row.get("action_id"),
-                decided_by: row.get("decided_by"),
-                overridden_by: row.get("overridden_by"),
-                overridden_at: row.get("overridden_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AiAdjudication::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One keyset page of a dataset's AI judgements, newest first (#1655): every decision with its reasoning for the review screen's "Decided by AI", or the judgements of a given set of reviews (chr(31)-joined ids) so the queue can show what the model said about the pairs it left. Partial because the id list is split with Postgres `string_to_array`, which the analyser cannot plan.
@@ -442,36 +400,11 @@ LIMIT $6
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AiAdjudication {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                run_id: row.get("run_id"),
-                review_id: row.get("review_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                match_probability: row.get("match_probability"),
-                review_created_at: row.get("review_created_at"),
-                outcome: row.get("outcome"),
-                verdict: row.get("verdict"),
-                confidence: row.get("confidence"),
-                reasoning: row.get("reasoning"),
-                abstention: row.get("abstention"),
-                model: row.get("model"),
-                input_tokens: row.get("input_tokens"),
-                output_tokens: row.get("output_tokens"),
-                resolution: row.get("resolution"),
-                action_id: row.get("action_id"),
-                decided_by: row.get("decided_by"),
-                overridden_by: row.get("overridden_by"),
-                overridden_at: row.get("overridden_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AiAdjudication::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -507,35 +440,10 @@ RETURNING id, org_id, dataset_id, job_id, run_id, review_id, rec_a_key, rec_b_ke
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::AiAdjudication {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                job_id: row.get("job_id"),
-                run_id: row.get("run_id"),
-                review_id: row.get("review_id"),
-                rec_a_key: row.get("rec_a_key"),
-                rec_b_key: row.get("rec_b_key"),
-                match_probability: row.get("match_probability"),
-                review_created_at: row.get("review_created_at"),
-                outcome: row.get("outcome"),
-                verdict: row.get("verdict"),
-                confidence: row.get("confidence"),
-                reasoning: row.get("reasoning"),
-                abstention: row.get("abstention"),
-                model: row.get("model"),
-                input_tokens: row.get("input_tokens"),
-                output_tokens: row.get("output_tokens"),
-                resolution: row.get("resolution"),
-                action_id: row.get("action_id"),
-                decided_by: row.get("decided_by"),
-                overridden_by: row.get("overridden_by"),
-                overridden_at: row.get("overridden_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::AiAdjudication::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

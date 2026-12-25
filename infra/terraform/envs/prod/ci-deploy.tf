@@ -62,18 +62,23 @@ data "aws_iam_policy_document" "ci_deploy_prod_trust" {
 }
 
 resource "aws_iam_role" "ci_deploy_prod" {
-  name                 = "er-ci-deploy-prod"
-  assume_role_policy   = data.aws_iam_policy_document.ci_deploy_prod_trust.json
-  max_session_duration = 3600
+  name               = "er-ci-deploy-prod"
+  assume_role_policy = data.aws_iam_policy_document.ci_deploy_prod_trust.json
+  # Forced disruption proofs can hold three throttled exports in sequence.
+  # The workflow's three-hour job and OIDC duration must agree with this cap.
+  max_session_duration = 10800
 }
 
 data "aws_iam_policy_document" "ci_deploy_prod" {
-  # Enough to build a kubeconfig. Cluster-level AUTHORIZATION is separate and
-  # comes from the access entry in eks.tf — this only lets the role discover
-  # the endpoint and CA.
+  # Enough to build a kubeconfig and retain the pod-identity association as
+  # disruption evidence. Cluster-level AUTHORIZATION is separate and comes from
+  # the access entry in eks.tf.
   statement {
-    effect    = "Allow"
-    actions   = ["eks:DescribeCluster"]
+    effect = "Allow"
+    actions = [
+      "eks:DescribeCluster",
+      "eks:ListPodIdentityAssociations",
+    ]
     resources = [module.eks.cluster_arn]
   }
 
@@ -112,6 +117,15 @@ data "aws_iam_policy_document" "ci_deploy_prod" {
     ]
   }
 
+  # The explicitly dispatched disruption probe adds one harmless nonce key to
+  # the erserver JSON, then restores the original payload before it finishes.
+  # It cannot write erweb's session or credential-sealing keys.
+  statement {
+    effect    = "Allow"
+    actions   = ["secretsmanager:PutSecretValue"]
+    resources = [aws_secretsmanager_secret.erserver.arn]
+  }
+
   # Resolve an image digest from a tag. §14.2 requires the deploy to pass a
   # DIGEST and to gate on that digest being present, which is a read. Same as
   # dev: one registry, one account.
@@ -124,6 +138,19 @@ data "aws_iam_policy_document" "ci_deploy_prod" {
       "ecr:ListImages",
     ]
     resources = ["*"]
+  }
+
+  # Publish the canary verdict used by the production alarm. The deploy role
+  # writes only this namespace; the probe itself still has no AWS identity.
+  statement {
+    effect    = "Allow"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["ER/Deploy"]
+    }
   }
 
   # Resolve the edge target group BY NAME (er-prod-web) so the chart's

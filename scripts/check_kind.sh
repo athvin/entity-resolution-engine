@@ -40,8 +40,8 @@
 #                 flip is --no-hooks (as prod's is). The live pod must survive
 #                 that deploy, and both pods must survive the selector change.
 #   6b. skew     — the dispatcher restarts onto a different structural
-#                 fingerprint while a Job is live; the run must finish.
-#                 KNOWN GAP #1590 until adoption accepts a foreign fingerprint.
+#                 fingerprint while a Job is live; the run must finish,
+#                 adopted with one launch (#1590).
 #
 # KNOWN GAPS (#1579): an assertion that fails on main today, until a named
 # zero-downtime ticket (#1576) lands, runs through `known_gap`. A gap still
@@ -865,10 +865,10 @@ log "phase 6 cleanup: restored to ${LIVE_COLOUR}, ${IDLE_COLOUR} retired"
 # ---- phase 6b: the dispatcher restarts onto another build mid-run ---------
 # A release that changes a job graph restarts the dispatcher onto a build
 # whose structural fingerprint differs from the one that launched the Jobs
-# still running. Adoption compares each live Job's fingerprint annotation with
-# its own and, on a mismatch, tombstones the Job and fails the task
-# `build_skew` (the executor's adoption pass): the deploy kills a customer's
-# run (J1). KNOWN GAP #1590 until adoption takes a foreign fingerprint in.
+# still running. Before #1590, adoption compared each live Job's fingerprint
+# annotation with its own and, on a mismatch, tombstoned the Job and failed
+# the task `build_skew`: the deploy killed a customer's run (J1). Adoption now
+# takes a foreign fingerprint in, and this phase guards that it keeps doing so.
 #
 # Simulated without a second build, which would cost a second Rust image: the
 # live Job's annotation is set to a fingerprint no build has, then the
@@ -915,8 +915,7 @@ tasks_json "${JOB6B}" > /tmp/er-kind-tasks8.json
 helm_colour --set "executor.probeFaults="
 restart_dispatcher
 log "phase 6b: ${JOB6B} settled ${STATE6B}"
-held=0
-if python3 - /tmp/er-kind-tasks8.json <<'EOF'
+python3 - /tmp/er-kind-tasks8.json <<'EOF'
 import json, sys
 tasks = json.load(open(sys.argv[1]))["tasks"]
 live = [t for t in tasks if t["live"]]
@@ -932,8 +931,6 @@ for t in live:
     )
 print("phase 6b: the run survived the restart onto a different fingerprint — adopted, one launch")
 EOF
-then held=0; else held=1; fi
-known_gap 1590 "a live Job survives a dispatcher restart onto a different structural fingerprint" "${held}"
 
 # ---- phase 7: a pod that reports nothing settles from its record --------
 # The only phase that reaches classify::terminal's ApplyRecord row: in every

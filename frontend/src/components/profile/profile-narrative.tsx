@@ -81,7 +81,7 @@ export function ProfileNarrative({
 
       {narrative.blocking.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="profile-narrative-blocking">
-          <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+          <span className="text-muted-foreground text-xs">
             Suggested blocking keys — a draft to review, not a change
           </span>
           <ul className="flex flex-col gap-0.5">

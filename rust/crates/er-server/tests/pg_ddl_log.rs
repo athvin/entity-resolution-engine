@@ -40,7 +40,7 @@ async fn the_ddl_ledger_captures_operator_ddl_but_not_boot_replays() {
     assert_eq!(
         ledger_count(&client).await,
         before,
-        "the baseline replay must not spam the ledger (er.ddl_log_skip)"
+        "a current boot skips baseline replay and adds no ledger rows"
     );
 
     // Operator DDL IS captured, with the declared actor.

@@ -198,16 +198,22 @@ async fn schedules_actually_fire_and_fire_once_per_minute() {
     );
     assert_eq!(jobs_for(&app, "acme", &admin_key).await.len(), 2);
 
-    // No catch-up: skipping over many missed firings enqueues one job for the
-    // minute we are actually in, not one per minute since the last run.
+    // A dispatcher killed for five firing minutes catches up each one on return.
     assert_eq!(
         dispatcher::schedule_tick(&client, at("2026-11-29 03:00:00"))
             .await
             .unwrap(),
-        1,
-        "a long gap must not backfill every missed firing"
+        5,
+        "Nov 1, 8, 15, 22 and 29 follow the last firing on Oct 25"
     );
-    assert_eq!(jobs_for(&app, "acme", &admin_key).await.len(), 3);
+    assert_eq!(jobs_for(&app, "acme", &admin_key).await.len(), 7);
+    assert_eq!(
+        dispatcher::schedule_tick(&client, at("2026-11-29 03:00:00"))
+            .await
+            .unwrap(),
+        0,
+        "the recovered firing cursor makes a restart replay idempotent"
+    );
 
     // Disabling stops it.
     let resp = app

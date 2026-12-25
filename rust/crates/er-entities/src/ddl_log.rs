@@ -66,6 +66,23 @@ impl DdlLog {
             "command_text",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            actor: row.try_get("actor")?,
+            phase: row.try_get("phase")?,
+            ddl_tag: row.try_get("ddl_tag")?,
+            object_type: row.try_get("object_type")?,
+            object_identity: row.try_get("object_identity")?,
+            command_text: row.try_get("command_text")?,
+        })
+    }
 }
 
 pub mod read {
@@ -111,19 +128,10 @@ LIMIT $4
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::DdlLog {
-                id: row.get("id"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                actor: row.get("actor"),
-                phase: row.get("phase"),
-                ddl_tag: row.get("ddl_tag"),
-                object_type: row.get("object_type"),
-                object_identity: row.get("object_identity"),
-                command_text: row.get("command_text"),
-            })
-            .collect())
+            .map(|row| super::DdlLog::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

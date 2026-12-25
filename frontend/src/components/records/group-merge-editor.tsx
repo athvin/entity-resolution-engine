@@ -190,7 +190,7 @@ export function GroupMergeEditor({
         </div>
       )}
 
-      <p className="text-muted-foreground text-[11px]">
+      <p className="text-muted-foreground text-xs">
         Adopting a value sets it as an override on the golden record — audited like any edit, and
         the member records are untouched.
       </p>

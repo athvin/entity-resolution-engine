@@ -20,6 +20,8 @@ frontend/.next/
 frontend/playwright-report/
 frontend/test-results/
 frontend/dev/.state/
+frontend/previous-static/*
+!frontend/previous-static/.gitkeep
 
 # Terraform — local state (until migrated to the S3 backend), caches, and
 # tfvars (root emails stay out of version control). Lock files ARE committed.

@@ -60,11 +60,7 @@ import { TransformBuilder } from "./transform-builder";
 import { useDatasetSlug } from "@/lib/use-dataset-slug";
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-      {children}
-    </CardTitle>
-  );
+  return <CardTitle className="text-sm font-semibold">{children}</CardTitle>;
 }
 
 function VersionHistory({ org }: { org: string }) {
@@ -390,7 +386,7 @@ function ConfigStudioForDataset({
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="config-studio"
     >
       <PageHeader
@@ -465,7 +461,7 @@ function ConfigStudioForDataset({
               nobody connects to a config change an hour later. */}
           {published.advisories.length > 0 && (
             <CardContent className="flex flex-col gap-1 p-3 pt-0" data-testid="publish-advisories">
-              <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+              <span className="text-muted-foreground text-xs">
                 Worth knowing about this config — measured, not blocking
               </span>
               {published.advisories.map((advisory) => (
@@ -722,7 +718,7 @@ function ConfigStudioForDataset({
           </div>
           {canPreview && (
             <div className="flex min-w-0 flex-col gap-2" data-testid="survivorship-preview-pane">
-              <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
+              <span className="text-muted-foreground text-xs">
                 Your golden records under these rules
               </span>
               <SurvivorshipPreviewPanel

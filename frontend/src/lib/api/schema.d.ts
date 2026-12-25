@@ -3052,19 +3052,21 @@ export interface components {
         /**
          * @description `GET /v1/orgs/{org}/connections/aws-principal`: who an S3 connection's
          *     role must trust. The trust policy allows `sts:AssumeRole` to `principal`
-         *     when `sts:ExternalId` equals the connection's `external_id` and
-         *     `aws:PrincipalArn` is like `principal_arn_like`.
+         *     when `sts:ExternalId` equals the connection's `external_id`.
          */
         AwsPrincipalItem: {
             /**
-             * @description The trust policy's `Principal.AWS`: this deployment's AWS account, as
-             *     `arn:aws:iam::<account>:root`.
+             * @description The trust policy's `Principal.AWS`: the one role this deployment
+             *     assumes a customer's role from, e.g.
+             *     `arn:aws:iam::<account>:role/er-prod-connector-pod`.
              */
             principal: string;
             /**
-             * @description The `aws:PrincipalArn` the trust policy accepts (`ArnLike`): only this
-             *     deployment's own roles in that account, e.g.
-             *     `arn:aws:iam::<account>:role/er-prod-*`.
+             * @deprecated
+             * @description Deprecated: always equal to `principal`. It was the `aws:PrincipalArn`
+             *     pattern a trust policy that trusted the whole account had to narrow
+             *     with; a policy that trusts `principal` directly needs no such
+             *     condition, and one written the older way still names only this role.
              */
             principal_arn_like: string;
         };
@@ -3636,8 +3638,8 @@ export interface components {
         /** @description `POST /v1/orgs/{org}/connections/{connection_id}/test`: what the test found. */
         ConnectionTested: {
             /**
-             * @description What happened, in words: statuses and error classes, never a
-             *     credential or a raw provider response.
+             * @description What happened, in words: statuses, error classes and the action a
+             *     provider refused, never a credential or a raw provider response.
              */
             detail: string;
             id: string;
@@ -4262,7 +4264,7 @@ export interface components {
             started_at?: string | null;
             /** @description Lifecycle state (queued, dispatching, running, succeeded, failed, canceling, canceled). */
             state: string;
-            /** @description sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4). */
+            /** @description sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4). */
             structural_fingerprint?: string | null;
             /** @description Propagated trace context. */
             trace_context?: string | null;
@@ -5406,7 +5408,7 @@ export interface components {
              */
             snapshot: number;
         };
-        /** @description A resumed job, requeued: the body of `POST …/jobs/{job_id}/resume`. */
+        /** @description A fresh planning job accepted for a resume: the body of `POST …/jobs/{job_id}/resume`. */
         ResumeAccepted: {
             job_id: string;
             state: string;
@@ -6153,7 +6155,7 @@ export interface components {
              * @description Row updated.
              */
             updated_at: string;
-            /** @description Upstream task_ids, a UI projection of the compiled edges. */
+            /** @description Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph. */
             upstream: unknown;
         };
         /** @description Every try of every task of one job: the body of `GET …/jobs/{job_id}/tasks`. */
@@ -8174,6 +8176,7 @@ export interface operations {
             404: components["responses"]["Error404"];
             500: components["responses"]["Error500"];
             501: components["responses"]["Error501"];
+            503: components["responses"]["Error503"];
             /** @description Successful response. */
             "2XX": {
                 headers: {

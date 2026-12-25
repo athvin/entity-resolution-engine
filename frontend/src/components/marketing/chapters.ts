@@ -10,6 +10,13 @@
  */
 export const CHAPTERS = [
   { id: "intro", label: "Start" },
+  // The opening film's beats (film/record-film.tsx).
+  { id: "film-sources", label: "Every version" },
+  { id: "film-standardize", label: "Same words" },
+  { id: "film-match", label: "Who is who" },
+  { id: "film-review", label: "Close calls" },
+  { id: "film-golden", label: "One golden record" },
+  { id: "film-trace", label: "Every source" },
   { id: "flow", label: "Ingress" },
   { id: "dataset", label: "Dataset" },
   { id: "dedupe", label: "Dedupe" },

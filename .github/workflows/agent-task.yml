@@ -142,7 +142,7 @@ jobs:
           # `lint` on `main` is the single writer of this key; an agent must not
           # be able to evict the entry every PR depends on.
           save-if: false
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -153,7 +153,7 @@ jobs:
         id: claude
         # Below the job's timeout so the checkpoint step still gets to run.
         timeout-minutes: 85
-        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         env:
           GH_TOKEN: ${{ github.token }}
         with:

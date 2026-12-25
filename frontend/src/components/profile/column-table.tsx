@@ -9,7 +9,7 @@ import { count, decimal, inferredType, percent, rate } from "./format";
 /**
  * A fill meter. The dashboard's completeness meter
  * (`dashboard-content.tsx`, `grid-cols-[9rem_1fr_3rem]`) at table scale: the
- * same bar, the same `bg-muted` track and `bg-brand` fill, because a
+ * same bar, the same `bg-muted` track and neutral fill, because a
  * second visual language for the same quantity on an adjacent screen is worse
  * than a slightly imperfect fit.
  */
@@ -19,7 +19,7 @@ function FillBar({ filled, total }: { filled: number; total: number }) {
     <span className="flex items-center gap-2">
       <span className="bg-muted h-1.5 w-16 shrink-0 overflow-hidden rounded-full">
         <span
-          className="bg-brand block h-full rounded-full"
+          className="bg-foreground/60 block h-full rounded-full"
           // A real-but-tiny value floors at 2% rather than rendering as
           // nothing: the sparkline's rule, for the same reason — "almost none"
           // and "none" are different answers and must not look identical.
@@ -43,7 +43,7 @@ function FillBar({ filled, total }: { filled: number; total: number }) {
 function TopValues({ column }: { column: ColumnProfileRow }) {
   const top = column.top_values;
   if (!top || top.length === 0) {
-    return <p className="text-muted-foreground text-[11px]">No value distribution recorded.</p>;
+    return <p className="text-muted-foreground text-xs">No value distribution recorded.</p>;
   }
   const redacted = top.every((entry) => entry.value === null);
   return (
@@ -62,7 +62,7 @@ function TopValues({ column }: { column: ColumnProfileRow }) {
           </span>
           <span className="bg-muted h-1.5 overflow-hidden rounded-full">
             <span
-              className="bg-brand block h-full rounded-full"
+              className="bg-foreground/60 block h-full rounded-full"
               style={{ width: `${String(Math.max(2, Math.round(entry.share * 100)))}%` }}
             />
           </span>
@@ -115,9 +115,7 @@ function ColumnDetail({ column }: { column: ColumnProfileRow }) {
         ))}
       </dl>
       <div className="flex flex-col gap-1">
-        <span className="text-muted-foreground text-[11px] tracking-wide uppercase">
-          Most frequent values
-        </span>
+        <span className="text-muted-foreground text-xs">Most frequent values</span>
         <TopValues column={column} />
       </div>
     </div>

@@ -13,7 +13,7 @@ const buttonVariants = cva(
   // The property list is explicit rather than `transition-all` — adding
   // `transform` to `transition-colors` is the whole change, and `transition-all`
   // would also animate layout properties on every variant switch.
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,border-color,transform] duration-(--duration-fast) ease-emphasized active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 disabled:active:scale-100 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium transition-[color,background-color,border-color,transform] duration-(--duration-fast) ease-emphasized active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 disabled:active:scale-100 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -28,8 +28,8 @@ const buttonVariants = cva(
       size: {
         // 44px minimum touch targets on the default size (mobile-first requirement).
         default: "h-11 px-4 py-2 lg:h-9",
-        sm: "h-9 rounded-md px-3 text-xs",
-        lg: "h-12 rounded-md px-8",
+        sm: "h-9 rounded-full px-3.5 text-xs",
+        lg: "h-12 rounded-full px-8",
         icon: "h-11 w-11 lg:h-9 lg:w-9",
       },
     },

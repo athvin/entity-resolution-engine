@@ -291,6 +291,34 @@ export async function framesSettled(page: Page, count = 10, budgetMs = 50): Prom
 }
 
 /**
+ * Assert the marketing header marks `label` as the current page, opening the
+ * phone menu first when the header has one. Call it after a header link click.
+ *
+ * The URL changes before the new page commits, and `MarketingNav` closes the
+ * menu on that commit, so a menu opened in between is shut again. Under next
+ * 16.5 the window is wide enough to hit every time: the trace of the failure
+ * shows the reopen click landing while a view transition still showed the old
+ * page. Waiting for `aria-expanded="false"` does not close it, because the
+ * link's `onNavigate` already shut the menu at the click. So retry the open
+ * until the mark is there: the mark comes from that same commit, so this
+ * cannot pass early, and a close on the commit just costs one more try.
+ */
+export async function expectCurrentInMainNav(page: Page, label: string): Promise<void> {
+  const menu = page.getByTestId("marketing-menu-button");
+  const link = page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: label, exact: true });
+  if (!(await menu.isVisible())) {
+    await expect(link).toHaveAttribute("aria-current", "page");
+    return;
+  }
+  await expect(async () => {
+    if ((await menu.getAttribute("aria-expanded")) !== "true") await menu.click();
+    await expect(link).toHaveAttribute("aria-current", "page", { timeout: 1_000 });
+  }).toPass();
+}
+
+/**
  * The review inbox's record-pair reads in flight (#1357): the field grid's own
  * fetch and the prefetch of the cursor's neighbours. Start it BEFORE the page
  * loads; a request it never saw start is one it cannot see finish.

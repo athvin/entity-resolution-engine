@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   nullabilityOffenders,
   stripNoise,
 } from "../../scripts/check-migrations.mjs";
+import { migrateWithRetries } from "../../scripts/db-migrate.mjs";
 
 /**
  * The gate in `scripts/check-migrations.mjs` asserts that every committed
@@ -81,15 +82,12 @@ describe("hard breaks are refused", () => {
   });
 });
 
-describe("invariant swaps turn on whether something is added back", () => {
-  it("allows a DROP INDEX that is replaced in the same migration", () => {
-    // 0007_thick_cyclops.sql in the real tree: drops three indexes and a
-    // primary key, adds the dataset-scoped replacements for all four. The
-    // window is one transaction.
+describe("invariant swaps require the same object", () => {
+  it("allows a DROP INDEX replaced under the same name without blocking writes", () => {
     const { findings } = findBreakingMigrations(
       migrations({
         "0007_x.sql": `DROP INDEX "erweb"."segments_org_idx";
-CREATE INDEX "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
+CREATE INDEX CONCURRENTLY "segments_org_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
       }),
     );
     expect(findings).toHaveLength(0);
@@ -101,14 +99,14 @@ CREATE INDEX "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dat
       migrations({ "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";` }),
     );
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.what).toContain("no replacement");
+    expect(findings[0]?.what).toContain("no same-object replacement");
   });
 
   it("allows a DROP CONSTRAINT that is replaced, refuses one that is not", () => {
     const replaced = findBreakingMigrations(
       migrations({
         "0001_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";
-ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
+ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk" PRIMARY KEY("org","dataset");`,
       }),
     );
     expect(replaced.findings).toHaveLength(0);
@@ -117,6 +115,87 @@ ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
       migrations({ "0002_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";` }),
     );
     expect(bare.findings).toHaveLength(1);
+  });
+});
+
+describe("blue/green migration guards", () => {
+  it("refuses a differently named index replacement", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";
+CREATE INDEX CONCURRENTLY "segments_org_ds_idx" ON "erweb"."segments" USING btree ("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("segments_org_idx");
+  });
+
+  it("does not match the same index name in another schema", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `DROP INDEX "erweb"."segments_org_idx";
+CREATE INDEX CONCURRENTLY "segments_org_idx" ON "other"."segments" USING btree ("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("erweb.segments_org_idx");
+  });
+
+  it("does not let an unrelated constraint replacement excuse a drop", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `ALTER TABLE "erweb"."r" DROP CONSTRAINT "r_pk";
+ALTER TABLE "erweb"."r" ADD CONSTRAINT "r_pk2" PRIMARY KEY("org","dataset");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("r_pk");
+  });
+
+  it("refuses a blocking index build on an existing table", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `CREATE INDEX "audit_session_idx" ON "erweb"."audit" USING btree ("session_id");`,
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.what).toContain("CONCURRENTLY");
+  });
+
+  it("allows a plain index created with its table and a concurrent index on an existing table", () => {
+    const { findings } = findBreakingMigrations(
+      migrations({
+        "0001_x.sql": `CREATE TABLE "erweb"."events" ("id" text PRIMARY KEY);
+CREATE INDEX "events_id_idx" ON "erweb"."events" USING btree ("id");
+CREATE INDEX CONCURRENTLY "audit_session_idx" ON "erweb"."audit" USING btree ("session_id");`,
+      }),
+    );
+    expect(findings).toHaveLength(0);
+  });
+
+  it("scopes historical exemptions to exact filenames without editing shipped SQL", () => {
+    for (const name of [
+      "0007_thick_cyclops.sql",
+      "0008_dark_hemingway.sql",
+      "0011_slim_santa_claus.sql",
+    ]) {
+      const historical = readFileSync(path.resolve("drizzle", name), "utf8");
+      expect(historical).not.toContain("er-contract:");
+      expect(findBreakingMigrations(migrations({ [name]: historical })).findings).toHaveLength(0);
+
+      const renamed = findBreakingMigrations(migrations({ [`9999_${name}`]: historical }));
+      expect(renamed.findings.length).toBeGreaterThan(0);
+      if (name.startsWith("0007_")) {
+        expect(
+          renamed.findings.some((finding) =>
+            finding.what.includes("review_recommendations_org_review_id_pk"),
+          ),
+        ).toBe(true);
+        expect(renamed.findings.some((finding) => finding.what.includes("CONCURRENTLY"))).toBe(
+          true,
+        );
+      }
+    }
   });
 });
 
@@ -238,5 +317,51 @@ describe("the helpers behave on their own", () => {
     );
     expect(exempt).toBe(true);
     expect(reason).toContain("the second line");
+  });
+});
+
+describe("migration lock retries", () => {
+  it("retries lock_timeout failures and returns the eventual result", async () => {
+    let calls = 0;
+    const result = await migrateWithRetries(
+      () => {
+        calls += 1;
+        if (calls < 3) {
+          return Promise.reject(Object.assign(new Error("lock timeout"), { code: "55P03" }));
+        }
+        return Promise.resolve("applied");
+      },
+      { delayMs: 0 },
+    );
+    expect(result).toBe("applied");
+    expect(calls).toBe(3);
+  });
+
+  it("does not retry a non-lock failure", async () => {
+    let calls = 0;
+    await expect(
+      migrateWithRetries(
+        () => {
+          calls += 1;
+          return Promise.reject(Object.assign(new Error("relation missing"), { code: "42P01" }));
+        },
+        { delayMs: 0 },
+      ),
+    ).rejects.toThrow("relation missing");
+    expect(calls).toBe(1);
+  });
+
+  it("stops after the bounded number of lock timeout attempts", async () => {
+    let calls = 0;
+    await expect(
+      migrateWithRetries(
+        () => {
+          calls += 1;
+          return Promise.reject(Object.assign(new Error("lock timeout"), { code: "55P03" }));
+        },
+        { attempts: 3, delayMs: 0 },
+      ),
+    ).rejects.toThrow("lock timeout");
+    expect(calls).toBe(3);
   });
 });

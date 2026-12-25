@@ -63,6 +63,27 @@ impl SourceDeliveryProvenance {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            run_id: row.try_get("run_id")?,
+            delivery_id: row.try_get("delivery_id")?,
+            source: row.try_get("source")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            object: row.try_get("object")?,
+            dataset_binding_id: row.try_get("dataset_binding_id")?,
+            delivery_sha256: row.try_get("delivery_sha256")?,
+            source_sha256: row.try_get("source_sha256")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -156,24 +177,11 @@ ORDER BY run_id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SourceDeliveryProvenance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                run_id: row.get("run_id"),
-                delivery_id: row.get("delivery_id"),
-                source: row.get("source"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                dataset_binding_id: row.get("dataset_binding_id"),
-                delivery_sha256: row.get("delivery_sha256"),
-                source_sha256: row.get("source_sha256"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SourceDeliveryProvenance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// How many distinct connections have delivered as each source of a dataset. More than one means the source label is ambiguous — a source reused against a second Salesforce org (a sandbox copy keeps record ids) — so none of its records may acquire a provider identity from the label.
@@ -245,23 +253,10 @@ LIMIT 100000
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SourceDeliveryProvenance {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                run_id: row.get("run_id"),
-                delivery_id: row.get("delivery_id"),
-                source: row.get("source"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                dataset_binding_id: row.get("dataset_binding_id"),
-                delivery_sha256: row.get("delivery_sha256"),
-                source_sha256: row.get("source_sha256"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SourceDeliveryProvenance::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

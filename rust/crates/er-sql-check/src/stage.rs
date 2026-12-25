@@ -8,11 +8,11 @@
 //!
 //! Coverage. Both the golden-record and the golden-*lineage* mart-assembly SQL
 //! plan in full against this catalog. The record assembly needs the DuckDB
-//! json/list function stubs in ff-analysis plus the stage rewrites for named
+//! json/list function stubs in the local planner plus the stage rewrites for named
 //! arguments and `::json` casts. The lineage assembly additionally builds DuckDB
 //! `MAP { 'k': v }` literals and reads them with map-subscript field access
 //! (`sources[source_system].priority_rank`): the literals and bare subscripts are
-//! planned by ff-analysis's custom `ExprPlanner` (which keeps their inner column
+//! planned by the local custom `ExprPlanner` (which keeps their inner column
 //! references resolved), its `row_number()`/window stubs cover the ranking, and
 //! the three-part `m[key].field` access — which DataFusion's dot-handling rejects
 //! before the planner sees it — is folded to `element_at(m, key)` by
@@ -20,9 +20,9 @@
 
 use std::sync::Arc;
 
+use crate::{FloatBitWidth, IntBitWidth};
+use crate::{Nullability, RelSchema, SchemaCatalog, SqlType, TypedColumn};
 use er_entity_spec::{Catalog, Store};
-use ff_analysis::{FloatBitWidth, IntBitWidth};
-use ff_analysis::{Nullability, RelSchema, SchemaCatalog, SqlType, TypedColumn};
 
 /// The engine's entity-AGNOSTIC intermediate lake relations (not entity-owned)
 /// that stage SQL reads — shared by the person and account pipelines alike. The
@@ -33,7 +33,7 @@ use ff_analysis::{Nullability, RelSchema, SchemaCatalog, SqlType, TypedColumn};
 const SHARED_STAGE_RELATIONS: [&str; 2] = ["entity_membership", "entities"];
 
 /// Map an `er-schema` column type string (the eight-type vocabulary's spelling) to
-/// the feather-flow `SqlType` subset.
+/// the analyser's `SqlType` subset.
 fn schema_type_to_sql(type_str: &str) -> SqlType {
     match type_str {
         "BIGINT" => SqlType::Integer {
@@ -108,8 +108,8 @@ pub fn build_lake_stage_catalog(entities: &Catalog, account: bool) -> SchemaCata
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ff_analysis::sqlparser::dialect::DuckDbDialect;
-    use ff_analysis::{FeatherFlowProvider, FunctionRegistry, UserFunctionStub};
+    use crate::sqlparser::dialect::DuckDbDialect;
+    use crate::{FunctionRegistry, SqlProvider, UserFunctionStub};
     use std::path::PathBuf;
 
     fn entities_catalog() -> Catalog {
@@ -184,14 +184,14 @@ mod tests {
                 .stack_size(16 * 1024 * 1024)
                 .spawn_scoped(scope, || {
                     // DuckDB's `error(varchar)` makes invalid record-key
-                    // components fail during standardization. Feather-Flow's
-                    // built-in function catalog does not model it yet; this
-                    // plan-only stub preserves its varchar expression shape.
+                    // components fail during standardization. The built-in
+                    // function catalog does not model it; this plan-only stub
+                    // preserves its varchar expression shape.
                     let error =
                         UserFunctionStub::new("error", vec!["VARCHAR".to_string()], "VARCHAR")
                             .expect("nonempty function name");
-                    let registry = FunctionRegistry::with_user_functions(&[error], &[]);
-                    let provider = FeatherFlowProvider::new(catalog, &registry);
+                    let registry = FunctionRegistry::with_user_functions(&[error]);
+                    let provider = SqlProvider::new(catalog, &registry);
                     let dialect = DuckDbDialect {};
                     let rewritten = crate::rewrite_lake(sql);
                     // The lambda rewrite matches the generator's literal output,

@@ -155,6 +155,29 @@ impl WebhookDelivery {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            webhook_id: row.try_get("webhook_id")?,
+            event_type: row.try_get("event_type")?,
+            payload: row.try_get("payload")?,
+            state: row.try_get("state")?,
+            attempt: row.try_get("attempt")?,
+            max_attempts: row.try_get("max_attempts")?,
+            next_attempt_at: row.try_get("next_attempt_at")?,
+            response_code: row.try_get("response_code")?,
+            error: row.try_get("error")?,
+            delivered_at: row.try_get("delivered_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -203,26 +226,11 @@ RETURNING id, org_id, dataset_id, webhook_id, event_type, payload, state, attemp
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::WebhookDelivery {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                webhook_id: row.get("webhook_id"),
-                event_type: row.get("event_type"),
-                payload: row.get("payload"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                response_code: row.get("response_code"),
-                error: row.get("error"),
-                delivered_at: row.get("delivered_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::WebhookDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -299,26 +307,11 @@ LIMIT $4
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::WebhookDelivery {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                webhook_id: row.get("webhook_id"),
-                event_type: row.get("event_type"),
-                payload: row.get("payload"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                response_code: row.get("response_code"),
-                error: row.get("error"),
-                delivered_at: row.get("delivered_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::WebhookDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -353,26 +346,11 @@ RETURNING id, org_id, dataset_id, webhook_id, event_type, payload, state, attemp
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::WebhookDelivery {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                webhook_id: row.get("webhook_id"),
-                event_type: row.get("event_type"),
-                payload: row.get("payload"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                response_code: row.get("response_code"),
-                error: row.get("error"),
-                delivered_at: row.get("delivered_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::WebhookDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Record what one attempt did. A 2xx is terminal-delivered; a transport error or 5xx goes back to pending behind a backoff until max_attempts; anything not retryable (a 4xx the subscriber will reject again, or the outbound-URL guard refusing the destination) fails immediately rather than burning five more attempts.
@@ -425,25 +403,10 @@ RETURNING id, org_id, dataset_id, webhook_id, event_type, payload, state, attemp
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::WebhookDelivery {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                webhook_id: row.get("webhook_id"),
-                event_type: row.get("event_type"),
-                payload: row.get("payload"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                next_attempt_at: row.get("next_attempt_at"),
-                response_code: row.get("response_code"),
-                error: row.get("error"),
-                delivered_at: row.get("delivered_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::WebhookDelivery::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

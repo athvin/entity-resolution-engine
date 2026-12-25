@@ -29,10 +29,7 @@ export function NavRail({ org }: { org: string }) {
           aria-labelledby={`nav-group-${group.id}`}
           className="flex flex-col gap-0.5"
         >
-          <span
-            id={`nav-group-${group.id}`}
-            className="text-muted-foreground px-3 pb-1 font-mono text-[11px] font-medium tracking-[0.14em] uppercase"
-          >
+          <span id={`nav-group-${group.id}`} className="text-muted-foreground px-3 pb-1 text-xs">
             {group.label}
           </span>
           {NAV_ITEMS.filter((item) => item.group === group.id).map((item) => {
@@ -44,13 +41,11 @@ export function NavRail({ org }: { org: string }) {
                   key={item.id}
                   aria-disabled="true"
                   title={`Coming in ${item.milestone ?? "a later milestone"}`}
-                  className="text-muted-foreground flex cursor-not-allowed items-center gap-3 rounded-md px-3 py-2 text-sm"
+                  className="text-muted-foreground flex cursor-not-allowed items-center gap-3 rounded-full px-3 py-2 text-sm"
                 >
                   <item.icon className="size-4" />
                   {item.label}
-                  <span className="ml-auto text-[10px] font-medium tracking-wide uppercase">
-                    soon
-                  </span>
+                  <span className="ml-auto text-xs">soon</span>
                 </span>
               );
             }
@@ -61,7 +56,7 @@ export function NavRail({ org }: { org: string }) {
                 aria-current={active ? "page" : undefined}
                 data-tour={`nav-${item.id}`}
                 className={cn(
-                  "hover:bg-accent hover:text-accent-foreground flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                  "hover:bg-accent hover:text-accent-foreground flex items-center gap-3 rounded-full px-3 py-2 text-sm font-medium transition-colors",
                   // Where you are is the brand's job: its ground behind the
                   // row and its ink on the icon. The label stays in the
                   // foreground colour and keeps its weight.

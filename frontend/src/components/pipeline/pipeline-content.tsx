@@ -39,12 +39,7 @@ const RESOLVING = new Set(["run_all_incremental", "run_all_full"]);
 function ColumnTitle({ id, children }: { id: string; children: React.ReactNode }) {
   return (
     <CardHeader className="p-4 pb-2">
-      <CardTitle
-        id={id}
-        role="heading"
-        aria-level={2}
-        className="text-muted-foreground text-xs font-medium tracking-wide uppercase"
-      >
+      <CardTitle id={id} role="heading" aria-level={2} className="text-sm font-semibold">
         {children}
       </CardTitle>
     </CardHeader>
@@ -204,7 +199,7 @@ export function PipelineContent({
       data-testid="pipeline-page"
     >
       <PageHeader
-        eyebrow={
+        fact={
           lanes && outbound !== undefined
             ? `${plural(lanes.length, "source")} · ${String(bound ?? 0)} pulled · ${plural(outbound, "destination")}`
             : undefined

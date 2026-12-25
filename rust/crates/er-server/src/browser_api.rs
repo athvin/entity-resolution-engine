@@ -11,6 +11,7 @@ mod config_versions;
 mod crawl;
 mod dashboard;
 mod dataset_setup;
+mod impersonation;
 mod invitations;
 mod jobs;
 mod manual_merge;
@@ -136,6 +137,7 @@ pub fn app(state: AppState, dir: &FilePath, config: BrowserConfig) -> std::io::R
         .route_service("/reset/{token}", ServeFile::new(dir.join("reset.html")))
         .merge(segment_export::routes())
         .merge(staff::routes())
+        .merge(impersonation::routes())
         .merge(ai_settings::routes())
         .merge(ai_usage::routes())
         .merge(assistant::routes())

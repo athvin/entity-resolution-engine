@@ -26,7 +26,7 @@ export function TenantAuditFeed({ org }: { org: string }) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-4"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4"
       data-testid="tenant-audit"
     >
       <PageHeader

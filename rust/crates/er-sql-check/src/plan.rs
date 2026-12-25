@@ -1,12 +1,12 @@
-//! Parsing and planning a single statement against the analyser catalog, through
-//! feather-flow's `plan_statement` (a pre-parsed AST, so a rewrite step can run
-//! first). sqlparser is used only through `ff_analysis::sqlparser` — DataFusion's
-//! bundled 0.59 — never the standalone crate.
+//! Parsing and planning a single statement against the analyser catalog through
+//! the local `plan_statement` entry point (a pre-parsed AST, so a rewrite step can
+//! run first). sqlparser is used only through `crate::sqlparser` — DataFusion's
+//! bundled parser — never the standalone crate.
 
+use crate::sqlparser::dialect::Dialect;
+use crate::sqlparser::parser::Parser;
+use crate::{SqlProvider, plan_statement};
 use datafusion_expr::LogicalPlan;
-use ff_analysis::sqlparser::dialect::Dialect;
-use ff_analysis::sqlparser::parser::Parser;
-use ff_analysis::{FeatherFlowProvider, plan_statement};
 
 /// Parse one statement with the given dialect and plan it against the provider.
 /// Errors are returned as strings for now; the typed diagnostics land with the
@@ -14,7 +14,7 @@ use ff_analysis::{FeatherFlowProvider, plan_statement};
 pub fn parse_and_plan(
     sql: &str,
     dialect: &dyn Dialect,
-    provider: &FeatherFlowProvider,
+    provider: &SqlProvider,
 ) -> Result<LogicalPlan, String> {
     let mut statements =
         Parser::parse_sql(dialect, sql).map_err(|e| format!("parse error: {e}"))?;
@@ -31,10 +31,10 @@ pub fn parse_and_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FunctionRegistry;
     use crate::build_store_catalog;
+    use crate::sqlparser::dialect::DuckDbDialect;
     use er_entity_spec::{Catalog, Store};
-    use ff_analysis::FunctionRegistry;
-    use ff_analysis::sqlparser::dialect::DuckDbDialect;
 
     const GOLDEN_YAML: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -51,7 +51,7 @@ mod tests {
     fn plan(sql: &str) -> Result<usize, String> {
         let cat = build_store_catalog(&golden_catalog(), Store::Duckdb);
         let registry = FunctionRegistry::new();
-        let provider = FeatherFlowProvider::new(&cat, &registry);
+        let provider = SqlProvider::new(&cat, &registry);
         let dialect = DuckDbDialect {};
         let rewritten = crate::rewrite_lake(sql);
         parse_and_plan(&rewritten.sql, &dialect, &provider).map(|p| p.schema().fields().len())

@@ -10,13 +10,8 @@ import {
   formatUpdated,
 } from "@/components/marketing/seo";
 import { canonicalUrl } from "@/lib/site/routes";
-import {
-  Bullets,
-  Page,
-  PageIntro,
-  pageMetadata,
-  Section,
-} from "@/components/marketing/pages/page-kit";
+import { ArticleBody } from "@/components/marketing/pages/article-body";
+import { Page, PageIntro, pageMetadata } from "@/components/marketing/pages/page-kit";
 
 export const dynamic = "force-static";
 export const dynamicParams = false;
@@ -64,17 +59,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ slug: 
         title={article.title}
         lead={article.summary}
       />
-      {article.sections.map((part) => (
-        <Section
-          key={part.heading}
-          title={part.heading}
-          intro={part.paragraphs.map((p) => (
-            <p key={p}>{p}</p>
-          ))}
-        >
-          {part.points && <Bullets items={part.points} />}
-        </Section>
-      ))}
+      <ArticleBody sections={article.sections} />
       <p className="page-related">
         <Link href="/resources" className="story-text-link">
           ← All guides

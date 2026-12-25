@@ -601,7 +601,8 @@ fn emit_control_fn(entity: &Entity, stmt: &LoadedStatement) -> String {
         return out;
     }
 
-    let (row_type, field_map, fallible) = control_result(entity, stmt, &mut out);
+    let result = control_result(entity, stmt, &mut out);
+    let row_type = result.row_type();
     out.push_str(&format!(
         "    pub async fn {fn_name}(\n{args}    ) -> ::std::result::Result<Vec<{row_type}>, ::tokio_postgres::Error> {{\n"
     ));
@@ -610,25 +611,33 @@ fn emit_control_fn(entity: &Entity, stmt: &LoadedStatement) -> String {
     out.push_str(&format!(
         "        let __result = ::er_span::instrument(&__span, client.query(SQL, &[{bind_list}])).await;\n        let __entered = __span.enter();\n        let rows = ::er_span::check(&__span, __result)?;\n        ::er_span::rows(&__span, rows.len() as u64);\n"
     ));
-    if fallible {
-        out.push_str(&format!(
+    match &result {
+        ControlResult::Entity(row_type) => out.push_str(&format!(
+            "        let decoded = rows.iter().map(|row| {row_type}::from_postgres_row(row)).collect();\n        ::er_span::check(&__span, decoded)\n"
+        )),
+        ControlResult::Columns { row_type, field_map } => out.push_str(&format!(
             "        let decoded = rows.iter().map(|row| Ok({row_type} {{\n{field_map}\n        }})).collect();\n        ::er_span::check(&__span, decoded)\n"
-        ));
-    } else {
-        out.push_str(&format!(
-            "        Ok(rows.iter().map(|row| {row_type} {{\n{field_map}\n        }}).collect())\n"
-        ));
+        )),
     }
     out.push_str("    }\n");
     out
 }
 
+enum ControlResult {
+    Entity(String),
+    Columns { row_type: String, field_map: String },
+}
+
+impl ControlResult {
+    fn row_type(&self) -> &str {
+        match self {
+            Self::Entity(row_type) | Self::Columns { row_type, .. } => row_type,
+        }
+    }
+}
+
 /// Result shape for a control statement, sharing parameter binding and spans.
-fn control_result(
-    entity: &Entity,
-    stmt: &LoadedStatement,
-    out: &mut String,
-) -> (String, String, bool) {
+fn control_result(entity: &Entity, stmt: &LoadedStatement, out: &mut String) -> ControlResult {
     if let Returns::Columns(cols) = &stmt.returns {
         let stem = stmt
             .path
@@ -651,16 +660,12 @@ fn control_result(
             .map(|c| format!("                {}: row.try_get(\"{}\")?,", c.name, c.name))
             .collect::<Vec<_>>()
             .join("\n");
-        (name, fields, true)
+        ControlResult::Columns {
+            row_type: name,
+            field_map: fields,
+        }
     } else {
-        let name = format!("super::{}", to_pascal_case(&entity.name));
-        let fields = entity
-            .columns
-            .iter()
-            .map(|c| format!("                {}: row.get(\"{}\"),", c.name, c.name))
-            .collect::<Vec<_>>()
-            .join("\n");
-        (name, fields, false)
+        ControlResult::Entity(format!("super::{}", to_pascal_case(&entity.name)))
     }
 }
 
@@ -755,8 +760,9 @@ mod tests {
         assert!(
             module.contains("-> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error>")
         );
-        // Rows map into the struct by column name; params bind positionally.
-        assert!(module.contains("id: row.get(\"id\"),"));
+        // Full entity rows use the generated fallible decoder; params bind positionally.
+        assert!(module.contains("rows.iter().map(|row| super::Job::from_postgres_row(row))"));
+        assert!(!module.contains("row.get("));
         assert!(module.contains("WHERE org_id = $1 AND id = $2"));
         // Instrumented: the await goes through `instrument`, never `.enter()`,
         // because a span guard held across an await attributes other tasks'

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chrono::Timelike;
 use serde_json::{Value, json};
 
 use crate::{Job, pg, webhook};
@@ -32,15 +33,6 @@ const DELIVERY_BUDGET: usize = 8;
 /// How often unresolved remote attempts are reconciled (#1133). Well inside
 /// the delivery grace, so a settled attempt is released within one interval.
 const REMOTE_RECONCILE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// How often the S3 auto-ingest poller sweeps (E9c).
-///
-/// Slower than the scheduler tick on purpose. The sweep costs one listing per
-/// configured source per tenant with auto-ingest on, which is a billed S3
-/// request, and the thing it is waiting for — a human or a nightly export
-/// dropping a file — does not happen on a twenty-second cadence. A minute of
-/// latency on an import nobody is watching is free; the requests are not.
-const S3_POLL_EVERY: Duration = Duration::from_secs(60);
 
 /// How often the retention sweep runs. Hourly rather than daily so a restart
 /// never postpones it a full day (each tick's deadline starts at boot), and
@@ -69,7 +61,6 @@ pub async fn run_loop(
     tracing::info!("the dispatcher is up");
     let mut idle = IDLE_MIN;
     let mut next_schedule_tick = tokio::time::Instant::now();
-    let mut next_s3_poll = tokio::time::Instant::now();
     let mut next_retention_sweep = tokio::time::Instant::now();
     let mut next_ops_snapshot = tokio::time::Instant::now();
     let mut next_remote_reconcile = tokio::time::Instant::now();
@@ -112,22 +103,10 @@ pub async fn run_loop(
                 Err(e) => tracing::warn!(error = %e, "a scheduler tick failed"),
             }
         }
-        // Auto-ingest (E9c) rides the loop for the reason the scheduler tick
-        // does: one loop means one thing to stop on SIGTERM. A client is
-        // built per connection only when one of its bindings is due, so a
-        // deployment with no S3 source binding never constructs an AWS
-        // client and never resolves a credential.
-        if tokio::time::Instant::now() >= next_s3_poll {
-            next_s3_poll = tokio::time::Instant::now() + S3_POLL_EVERY;
-            match s3_poll_tick(client).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(count = n, "s3 auto-ingest landed objects"),
-                // Same rule as the scheduler tick and the webhook drain: a
-                // failure here must not take the job loop down, or one
-                // tenant's misconfigured bucket stops every tenant's jobs.
-                Err(e) => tracing::warn!(error = %e, "an s3 auto-ingest tick failed"),
-            }
-        }
+        // Auto-ingest (E9c) is not here: reading a customer's bucket is the
+        // connector's work, on its own connection beside this loop
+        // (`crate::connector`, #1848), so a slow download never stalls
+        // dispatch.
 
         // Retention (spec 5.24): retire audit and settled webhook-delivery
         // rows past the deployment window. Hourly and batched — cheap when
@@ -185,7 +164,7 @@ pub async fn run_loop(
                     executor_worked = true;
                 }
             }
-            executor_worked |= ex.passes().await;
+            executor_worked |= Box::pin(ex.passes()).await;
         }
 
         if dispatch_once(client, executor.as_mut()).await? || drained > 0 || executor_worked {
@@ -339,16 +318,12 @@ async fn poll_binding(
         Err(e) => {
             // A refused listing is the connection's health, not a run's
             // failure: recorded where `GET …/connections/{id}` shows it.
-            let detail = format!(
-                "s3 ingress could not list s3://{}/{listing_prefix}/{source}/: {}",
-                settings.bucket,
-                crate::errfmt::chain(&e)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
+            let detail = crate::connections::failure_detail(
+                &format!(
+                    "s3 ingress could not list s3://{}/{listing_prefix}/{source}/",
+                    settings.bucket
+                ),
+                &crate::errfmt::chain(&e),
             );
             tracing::warn!(er.binding_id = %binding.binding_id, er.source = %source, "s3 ingress could not list the source; recorded on the connection");
             let _ = er_entities::connection::update::record_check(
@@ -655,7 +630,7 @@ pub async fn converge_operator_s3(
     Ok(created)
 }
 
-/// Enqueue a job for every enabled schedule whose cron matches `now`'s minute.
+/// Enqueue every enabled schedule firing through `now`'s minute.
 /// Returns how many were enqueued.
 ///
 /// Before this existed, `schedules` was inert storage: the table, its CRUD and
@@ -671,10 +646,11 @@ pub async fn converge_operator_s3(
 /// both see it. `last_enqueued_at` is written for operators to read; it is not
 /// what makes the firing unique.
 ///
-/// **No catch-up.** A dispatcher down across a firing does not backfill it on
-/// return, exactly like cron(8). Backfilling would convert an outage into a
-/// burst of identical runs, which for a `run_all_full` is the most expensive
-/// thing this system can do.
+/// **Crash recovery.** `last_enqueued_at` is the logical firing cursor. On
+/// restart, every matching minute after it through `now` is enqueued under its
+/// stable idempotency key. A crash after enqueue but before the cursor update
+/// replays the same key, then advances the cursor. A new schedule starts at the
+/// current minute, so installing an old cron does not backfill its whole past.
 ///
 /// # Errors
 /// Propagates a Postgres read/enqueue failure.
@@ -682,12 +658,12 @@ pub async fn schedule_tick(
     client: &tokio_postgres::Client,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<usize, tokio_postgres::Error> {
-    let minute_key = now.format("%Y%m%d%H%M").to_string();
+    let current = now
+        .with_second(0)
+        .and_then(|at| at.with_nanosecond(0))
+        .expect("minute zero and nanosecond zero are representable");
     let mut enqueued = 0usize;
     for schedule in pg::due_schedules(client).await? {
-        // A row whose cron cannot be parsed is reported, not silently skipped —
-        // the API rejects these on the way in, so one here is a data-level
-        // surprise worth seeing.
         let Ok(expr) = crate::cron::Cron::parse(&schedule.cron) else {
             tracing::warn!(
                 er.schedule_id = %schedule.id,
@@ -696,29 +672,27 @@ pub async fn schedule_tick(
             );
             continue;
         };
-        if !expr.matches_at(now) {
-            continue;
-        }
-        let key = format!("sched:{}:{minute_key}", schedule.id);
-        let (_job, inserted) = pg::enqueue_scheduled(
-            client,
-            &schedule.org_id,
-            Some(&schedule.dataset_id),
-            &schedule.kind,
-            &key,
-            Some(&schedule.params),
-            &schedule.id,
-            // A cron tick has no caller to inherit from, so the run roots its
-            // own trace. The tick gets a span of its own once the subscriber
-            // exists, and this becomes that span's context.
-            None,
-        )
-        .await?;
-        // A replayed firing (same minute, another tick or another replica) comes
-        // back as the existing row and must not be counted or re-stamped.
-        if inserted {
-            pg::mark_schedule_enqueued(client, &schedule.id).await?;
-            enqueued += 1;
+        let mut fired_at = schedule
+            .last_enqueued_at
+            .map_or(current, |last| last + chrono::Duration::minutes(1));
+        while fired_at <= current {
+            if expr.matches_at(fired_at) {
+                let key = format!("sched:{}:{}", schedule.id, fired_at.format("%Y%m%d%H%M"));
+                let (_job, inserted) = pg::enqueue_scheduled(
+                    client,
+                    &schedule.org_id,
+                    Some(&schedule.dataset_id),
+                    &schedule.kind,
+                    &key,
+                    Some(&schedule.params),
+                    &schedule.id,
+                    None,
+                )
+                .await?;
+                pg::mark_schedule_enqueued(client, &schedule.id, fired_at).await?;
+                enqueued += usize::from(inserted);
+            }
+            fired_at += chrono::Duration::minutes(1);
         }
     }
     Ok(enqueued)
@@ -913,38 +887,29 @@ fn entity_event_name(kind: &str) -> Option<&'static str> {
 /// rows — the standard webhook shape of notify rather than deliver, and lossless
 /// because the detail stays retrievable.
 ///
-/// Best-effort, like the job event: the run's work is already committed, and a
-/// subscriber lookup that fails must not retroactively fail the run. A kind with
-/// no catalog entry is LOGGED rather than dropped silently, so a ledger kind
-/// that gains a writer surfaces as an operator-visible line instead of as
-/// events that quietly never arrive.
+/// The settle caller supplies its transaction so these events commit with the
+/// job outcome. A kind with no catalog entry is LOGGED rather than dropped
+/// silently, so a ledger kind that gains a writer surfaces as an operator-visible
+/// line instead of as events that quietly never arrive.
 pub(crate) async fn emit_entity_aggregates(
-    client: &tokio_postgres::Client,
+    client: &impl tokio_postgres::GenericClient,
     job: &Job,
     counts: &[(String, i64)],
-) {
-    let org_name = match pg::get_org_by_id(client, &job.org_id).await {
-        Ok(Some(org)) => org.name,
-        // Subscribers key on the org's id, so an unresolvable public handle
-        // degrades the payload rather than skipping the delivery.
-        Ok(None) => job.org_id.clone(),
-        Err(e) => {
-            tracing::warn!(
-                er.job_id = %job.id,
-                error = %e,
-                "the entity-event aggregate was not recorded: resolving the org failed"
-            );
-            return;
-        }
-    };
+) -> Result<(), tokio_postgres::Error> {
+    let org_name = er_entities::org::read::by_id(client, &job.org_id)
+        .await?
+        .into_iter()
+        .next()
+        .map_or_else(|| job.org_id.clone(), |org| org.name);
     // The detail route lives under the job's dataset; a run without one (an
     // org-level job cannot produce entity events, but degrade rather than
     // skip) falls back to the sweep's universal name.
     let ds_name = match job.dataset_id.as_deref() {
-        Some(id) => match pg::get_dataset_by_id(client, id).await {
-            Ok(Some(d)) => d.name,
-            _ => "default".to_string(),
-        },
+        Some(id) => er_entities::dataset::read::by_id(client, id)
+            .await?
+            .into_iter()
+            .next()
+            .map_or_else(|| "default".to_string(), |dataset| dataset.name),
         None => "default".to_string(),
     };
     for (kind, n) in counts {
@@ -970,7 +935,7 @@ pub(crate) async fn emit_entity_aggregates(
                 job.id
             ),
         });
-        if let Err(e) = webhook::emit(
+        webhook::emit(
             client,
             &job.org_id,
             job.dataset_id.as_deref(),
@@ -978,11 +943,9 @@ pub(crate) async fn emit_entity_aggregates(
             event,
             &data,
         )
-        .await
-        {
-            tracing::warn!(er.job_id = %job.id, er.event = %event, error = %e, "the event was not recorded");
-        }
+        .await?;
     }
+    Ok(())
 }
 
 /// Seconds since the Unix epoch (the run-stamp wall clock).

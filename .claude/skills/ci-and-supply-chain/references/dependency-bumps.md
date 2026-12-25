@@ -55,7 +55,7 @@ on the dependency PRs later combined into #952.
 | Pin | Locked to |
 |---|---|
 | `arrow` | the major the `duckdb` crate pulls |
-| `datafusion` (and `datafusion-common`/`-expr` in `er-sql-check`) | the major `ff-analysis` resolves |
+| `datafusion-common`, `datafusion-expr`, `datafusion-sql`, and `datafusion-functions-window-common` in `er-sql-check` | one shared DataFusion major across the local planner and analyser |
 
 These are not preferences. Mismatching them does not produce a version
 conflict — it produces a **type mismatch**, because the `LogicalPlan` and arrow
@@ -67,11 +67,11 @@ exclusion carries the error that proved it — arrow 60 against the then-current
 duckdb gave `expected &[RecordBatch], found &Vec<RecordBatch>` (two
 `RecordBatch` types, one per arrow major), and DataFusion 55 said "there are
 multiple different versions of crate `arrow_schema` in the dependency graph".
-The unblocker is a `duckdb` release and a new `ff-analysis` tag respectively;
-when one lands, the pair moves together by hand. That is what #338 did for
-arrow, taking the pair to duckdb 1.20000.0 / arrow 60 — so the exclusions remain
-because the constraint is permanent, not because the current majors are
-ceilings.
+The unblocker is a `duckdb` release for the DuckDB-side Arrow pin; the local
+DataFusion set is upgraded directly in this repository. When a coupled release
+lands, the set moves together by hand. That is what #338 did for arrow, taking
+the pair to duckdb 1.20000.0 / arrow 60 — so the exclusions remain because the
+constraints are permanent, not because the current majors are ceilings.
 
 `duckdb` itself is an **`=` pin**, so it never moves by accident. A DuckDB
 change can alter emitted SQL and floating-point output, which the goldens

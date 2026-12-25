@@ -6,9 +6,11 @@
 //   node --test scripts/ci/deploy-probe.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import http from "node:http";
 import { createServer } from "node:http";
+import https from "node:https";
 
-import { checkCustomerDataset, dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, renderReport, summarize, synthCrmCsv } from "./deploy-probe.mjs";
+import { checkCustomerDataset, dropColumn, exitCodeFor, extractAssets, extractBuildId, judge, KNOWN_GAPS, readAssistant, renderReport, requestTransport, revokeAssistantSession, revokeStaleKeys, summarize, synthCrmCsv } from "./deploy-probe.mjs";
 
 // The shape of a real App Router page from er-web (dev `ci`, 2026-12-05):
 // assets as src/href attributes, the build id escaped inside the flight data.
@@ -72,6 +74,36 @@ test("the Rust customer probe reads the named dataset with the canary key", asyn
   }
 });
 
+test("public probe requests select HTTPS and refuse other protocols", () => {
+  assert.equal(requestTransport("https://dupezero.com"), https);
+  assert.equal(requestTransport("http://er-web:3000"), http);
+  assert.throws(() => requestTransport("file:///etc/passwd"), /unsupported protocol/);
+});
+
+test("setup revokes only live stale keys in the canary org", async () => {
+  const revoked = [];
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, "Bearer operator");
+    if (req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ keys: [{ id: "live", revoked_at: null }, { id: "old", revoked_at: "2026-01-01T00:00:00Z" }] }));
+    } else {
+      assert.equal(req.method, "DELETE");
+      revoked.push(req.url);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ revoked: true }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    assert.equal(await revokeStaleKeys(base, "deploy-canary", "operator"), 1);
+    assert.deepEqual(revoked, ["/v1/orgs/deploy-canary/api-keys/live"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 const base = {
   tally: { doc: { ok: 10, fail: 0 }, asset: { ok: 40, fail: 0 } },
   failures: [],
@@ -92,6 +124,40 @@ test("summarize passes only with zero failures and two builds seen", () => {
   assert.equal(v.window.seconds, 120);
   assert.equal(v.streamSpannedFlip, true);
   assert.equal(v.runSpannedFlip, false);
+});
+
+test("a probe key left live fails the verdict even when every request passed", () => {
+  const v = summarize(base);
+  assert.equal(exitCodeFor({ ...v, keyRevoked: false }), 1);
+  assert.equal(exitCodeFor({ ...v, keyRevoked: true }), 0);
+  const judged = judge({ ...v, keyRevoked: false });
+  assert.equal(judged.outcome, "fail");
+  assert.match(renderReport(judged), /probe key was not revoked/);
+});
+
+test("flip-back acceptance requires export, run and assistant to cross it and the candidate to return", () => {
+  const marks = [
+    { t: second(50), name: "flip" },
+    { t: second(70), name: "flip-back" },
+    { t: second(90), name: "flip-restored" },
+  ];
+  const proof = {
+    ...base,
+    marks,
+    streams: [{ ok: true, start: second(10), end: second(100), builds: ["old", "new"] }],
+    runs: [{ state: "succeeded", submitted: second(20), finished: second(80), builds: ["old", "new"] }],
+    assistantStreams: [{ ok: true, start: second(60), end: second(75), builds: ["old", "new"] }],
+    expectFlipBack: true,
+  };
+  const passed = summarize(proof);
+  assert.equal(passed.outcome, "pass");
+  assert.equal(passed.flipBackVerified, true);
+  assert.match(renderReport(passed), /assistantCrossedFlipBack=yes/);
+  const missingAssistant = summarize({ ...proof, assistantStreams: [] });
+  assert.equal(missingAssistant.outcome, "inconclusive");
+  assert.match(missingAssistant.reason, /assistantCrossedFlipBack/);
+  const brokenAssistant = judge(summarize({ ...proof, assistantStreams: [{ ok: false, start: second(60), end: second(75) }] }), [1585, 1586]);
+  assert.equal(brokenAssistant.outcome, "fail", "an open export known gap cannot excuse an assistant failure");
 });
 
 test("summarize calls one build inconclusive, never a pass", () => {
@@ -349,6 +415,58 @@ test("report reads its verdict from a file and its open tickets from PROBE_OPEN_
   assert.equal(run("").status, 1);
   const tickets = spawnSync(process.execPath, [script, "known-tickets"], { encoding: "utf8" });
   assert.deepEqual(tickets.stdout.trim().split("\n").map(Number).sort(), [...new Set(KNOWN_GAPS.map((k) => k.ticket))].sort());
+});
+
+test("assistant SSE reports an open response, counts events and requires done", async () => {
+  const srv = createServer((req, res) => {
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.cookie, "er_session=viewer-token");
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write('event: text\ndata: {"delta":"hello"}\n\n');
+    setTimeout(() => res.end('event: done\ndata: {"stop_reason":"end_turn"}\n\n'), 20);
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    let opened = false;
+    const result = await readAssistant(`http://127.0.0.1:${srv.address().port}/assistant`, {
+      headers: { cookie: "er_session=viewer-token" },
+      payload: { messages: [{ role: "user", content: "hello" }] },
+      onOpen: () => { opened = true; },
+    });
+    assert.equal(opened, true);
+    assert.equal(result.ok, true, String(result.error));
+    assert.equal(result.events, 2);
+    assert.equal(result.textBytes, 5);
+    assert.equal(result.done, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test("assistant error events fail and the short-lived session is revoked", async () => {
+  let revoked = false;
+  const srv = createServer((req, res) => {
+    if (req.method === "DELETE") {
+      assert.equal(req.headers.authorization, "Session viewer-token");
+      revoked = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end('event: error\ndata: {"message":"model unavailable"}\n\n');
+  });
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const result = await readAssistant(`${base}/assistant`, { payload: {} });
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "model unavailable");
+    assert.equal(await revokeAssistantSession(base, "viewer-token"), true);
+    assert.equal(revoked, true);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });
 
 // ------------------------------------------------------- the drain (#1775)

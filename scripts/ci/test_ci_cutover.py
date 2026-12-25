@@ -18,7 +18,7 @@ class CutoverTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.env = dict(CI_NAMESPACE='app', LIVE='blue', TARGET='green', DEPLOY_ENV='prod',
                         TARGET_GROUP_ARN='arn:test', PUBLIC_HEALTH_URL='https://test.invalid/api/healthz',
-                        NEW_API='sha256:newapi', NEW_WEB='sha256:newweb',
+                        NEW_API='sha256:newapi', LIVE_API='sha256:oldapi', NEW_WEB='sha256:newweb',
                         NEW_WORKSPACE_ASSETS='sha256:newassets',
                         FS='fs-test', AP='fsap-test', BROWSER_AP='fsap-web',
                         GITHUB_STEP_SUMMARY=str(Path(self.tmp.name) / 'summary'))
@@ -46,11 +46,15 @@ class CutoverTests(unittest.TestCase):
             self.gate.wait_healthy({'old', 'new'})
             sleep.assert_called_once_with(5)
 
-    def test_draining_target_prevents_retirement(self):
-        with patch.object(self.gate, 'targets', return_value={'old': 'draining'}), \
+    def test_draining_target_allows_application_connections_to_finish(self):
+        with patch.object(self.gate, 'targets', return_value={'old': 'draining'}):
+            self.gate.wait_for_deregistration({'old'})
+
+    def test_healthy_old_target_prevents_retirement(self):
+        with patch.object(self.gate, 'targets', return_value={'old': 'healthy'}), \
              patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
             with self.assertRaisesRegex(RuntimeError, 'retain old pods'):
-                self.gate.wait_drained({'old'})
+                self.gate.wait_for_deregistration({'old'})
 
     def test_http_failure_and_generic_200_are_not_readiness(self):
         for response in ['{}\n200', '{"ready":false,"upstream":"ok"}\n200',
@@ -71,6 +75,16 @@ class CutoverTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.gate.pod_ips('green')
 
+    def test_draining_pods_do_not_block_ready_replacement_ips(self):
+        ready = dict(metadata={}, status=dict(
+            phase='Running', podIP='new',
+            conditions=[dict(type='Ready', status='True')]))
+        draining = dict(metadata=dict(deletionTimestamp='now'), status=dict(
+            phase='Running', podIP='old',
+            conditions=[dict(type='Ready', status='True')]))
+        with patch.object(self.gate, 'kube', return_value={'items': [ready, draining]}):
+            self.assertEqual(self.gate.pod_ips('green'), {'new'})
+
     def test_failed_public_check_restores_old_colour_and_fails_release(self):
         operations = []
         with patch.object(self.gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
@@ -79,7 +93,7 @@ class CutoverTests(unittest.TestCase):
              patch.object(self.gate, 'upgrade', side_effect=lambda c, overlap=False: operations.append((c, overlap))), \
              patch.object(self.gate, 'selected_color', side_effect=['green', 'blue']), \
              patch.object(self.gate, 'verify_public', side_effect=RuntimeError('public 503')), \
-             patch.object(self.gate, 'wait_drained') as drain:
+             patch.object(self.gate, 'wait_for_deregistration') as drain:
             with self.assertRaisesRegex(RuntimeError, 'public 503'):
                 self.gate.execute()
         self.assertEqual(operations, [('healthy', {'old'}), ('blue', True),
@@ -105,13 +119,84 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(health.call_count, 3)
         self.assertEqual(public.call_count, 3)
 
+    def test_a_lost_target_is_named_with_its_state_and_reason(self):
+        def health(*targets):
+            return json.dumps({'TargetHealthDescriptions': [
+                {'Target': {'Id': ip, 'Port': 3000}, 'TargetHealth': state} for ip, state in targets]})
+
+        failing = {'State': 'unhealthy', 'Reason': 'Target.Timeout', 'Description': 'Request timed out'}
+        for targets, message in (
+                ([('kept', {'State': 'healthy'}), ('lost', failing)],
+                 r'lost health after cutover: lost:3000 is unhealthy \(Target.Timeout Request timed out\)$'),
+                ([('kept', {'State': 'healthy'})],
+                 r'lost health after cutover: lost:3000 is no longer registered$')):
+            with self.subTest(message=message), patch.object(cutover, 'command', return_value=health(*targets)):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.gate.verify_public({'kept', 'lost'})
+
+    def failed_cutover(self, read):
+        """Fail a cutover after the flip; return (operations in order, printed text)."""
+        operations, printed = [], []
+
+        def answer(*args):
+            operations.append('read')
+            return read(args)
+
+        with patch.object(self.gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
+             patch.object(self.gate, 'wait_healthy'), patch.object(self.gate, 'public_ready'), \
+             patch.object(self.gate, 'upgrade', side_effect=lambda c, overlap=False: operations.append((c, overlap))), \
+             patch.object(self.gate, 'selected_color', side_effect=['green', 'blue']), \
+             patch.object(self.gate, 'verify_public', side_effect=RuntimeError('lost health')), \
+             patch.object(self.gate, 'read', side_effect=answer), \
+             patch('builtins.print', side_effect=lambda *a, **k: printed.append(' '.join(map(str, a)))):
+            with self.assertRaisesRegex(RuntimeError, 'lost health'):
+                self.gate.execute()
+        return operations, '\n'.join(printed)
+
+    def test_a_failed_cutover_reports_the_pods_and_events_after_rolling_back(self):
+        def event(kind, name, reason, message, at):
+            return dict(involvedObject=dict(kind=kind, name=name), reason=reason, message=message, lastTimestamp=at)
+
+        def read(args):
+            if 'pods' in args:
+                return [dict(metadata=dict(name='web-api-green-1', deletionTimestamp='16:40'), spec=dict(nodeName='n1'),
+                             status=dict(phase='Running', podIP='new', containerStatuses=[dict(
+                                 name='er-web', ready=False, restartCount=1, lastState=dict(terminated=dict(
+                                     exitCode=137, reason='OOMKilled', finishedAt='16:39')))])),
+                        dict(metadata=dict(name='web-api-blue-1'), status={})]
+            if '--all-namespaces' in args:
+                return [event('Node', 'n1', 'Underutilized', 'first\n::error::second', '16:39'),
+                        event('Pod', 'elsewhere', 'Pulled', 'other namespace', '16:39')]
+            return [event('Pod', 'web-api-green-1', 'Evicted', 'Evicted pod: Underutilized', '16:40'),
+                    event('Pod', 'web-api-green-1', 'Started', 'started', '16:30'),
+                    event('Pod', 'web-api-blue-1', 'Pulled', 'old colour', '16:40')]
+
+        operations, text = self.failed_cutover(read)
+        self.assertEqual(operations, [('blue', True), ('green', False), ('blue', True), ('blue', False),
+                                      'read', 'read', 'read'])
+        self.assertIn('web-api-green-1 | ip=new | node=n1 | phase=Running | deleting since 16:40 | '
+                      'er-web: ready=False restarts=1 last exit=137 OOMKilled at 16:39', text)
+        self.assertLess(text.index('Started: started'), text.index('Evicted: Evicted pod: Underutilized'))
+        # A message spanning lines must not be able to start a workflow command.
+        self.assertIn('Node/n1 Underutilized: first ::error::second', text)
+        for unrelated in ('web-api-blue-1', 'elsewhere'):
+            self.assertNotIn(unrelated, text)
+
+    def test_unreadable_diagnostics_do_not_change_the_failure_or_the_rollback(self):
+        def read(args):
+            raise subprocess.TimeoutExpired('kubectl', 30)
+
+        operations, text = self.failed_cutover(read)
+        self.assertEqual(operations[:4], [('blue', True), ('green', False), ('blue', True), ('blue', False)])
+        self.assertEqual(text.count('not available: TimeoutExpired'), 3)
+
     def test_success_requires_public_verification_then_drain(self):
         events = []
         with patch.object(self.gate, 'pod_ips', side_effect=[{'old'}, {'new'}]), \
              patch.object(self.gate, 'wait_healthy'), patch.object(self.gate, 'public_ready'), \
              patch.object(self.gate, 'upgrade'), patch.object(self.gate, 'selected_color', return_value='green'), \
              patch.object(self.gate, 'verify_public', side_effect=lambda ips: events.append(('public', ips))), \
-             patch.object(self.gate, 'wait_drained', side_effect=lambda ips: events.append(('drained', ips))):
+             patch.object(self.gate, 'wait_for_deregistration', side_effect=lambda ips: events.append(('drained', ips))):
             self.gate.execute()
         self.assertEqual(events, [('public', {'new'}), ('drained', {'old'})])
         self.assertIn('can now be retired', Path(self.env['GITHUB_STEP_SUMMARY']).read_text())
@@ -136,6 +221,23 @@ class CutoverTests(unittest.TestCase):
         self.assertIn('edge.overlap=true', overlap)
         self.assertIn('color.active=green', flip)
         self.assertIn('color.active=blue', rollback)
+        for call in (overlap, flip, rollback):
+            self.assertIn('images.migrator.digest=sha256:newapi', call)
+        self.assertIn('images.api.digest=sha256:oldapi', overlap)
+        self.assertIn('images.api.digest=sha256:newapi', flip)
+        self.assertIn('images.api.digest=sha256:oldapi', rollback)
+
+    def test_empty_retention_uses_an_empty_json_list(self):
+        with patch.object(cutover, 'command', return_value='upgraded') as run:
+            self.gate.upgrade('green')
+        args = run.call_args.args[0]
+        self.assertIn('--set-json', args)
+        self.assertIn('executor.retainedDigests=[]', args)
+        self.assertNotIn('executor.retainedDigests={}', args)
+
+        with patch.object(cutover, 'command', return_value='upgraded') as run:
+            self.prepared_gate({**self.env, 'RETAINED_DIGESTS': 'sha256:oldapi'}).upgrade('green')
+        self.assertIn('executor.retainedDigests={sha256:oldapi}', run.call_args.args[0])
 
     def test_missing_staged_manifest_prevents_any_selector_upgrade(self):
         self.capture.side_effect = ValueError('missing staged Deployment')
@@ -170,9 +272,18 @@ class CutoverTests(unittest.TestCase):
             gate.execute()
         self.assertEqual(events, [('mark', 'flip'), ('upgrade', 'green')])
 
+    def test_a_drill_can_name_the_forward_mark_without_changing_cutover_order(self):
+        gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1', PROBE_FLIP_MARK='flip-restored'), []
+        with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \
+             patch.object(gate, 'upgrade', side_effect=lambda c, overlap=False: events.append(('upgrade', c))), \
+             patch.object(gate, 'selected_color', return_value='green'):
+            gate.execute()
+        self.assertEqual(events, [('mark', 'flip-restored'), ('upgrade', 'green')])
+
     def test_a_restored_colour_is_marked_as_a_flip_back(self):
         gate, events = self.dev_gate(DEPLOY_PROBE_ID='gh-1-1'), []
         with patch.object(cutover.subprocess, 'run', side_effect=lambda a, **k: events.append(('mark', a[-1]))), \
+             patch.object(gate, 'diagnose'), \
              patch.object(gate, 'upgrade', side_effect=lambda c, overlap=False: events.append(('upgrade', c))), \
              patch.object(gate, 'selected_color', side_effect=['blue', 'blue']):
             with self.assertRaisesRegex(RuntimeError, 'did not select'):
@@ -260,21 +371,19 @@ class CutoverTests(unittest.TestCase):
         upgrade.assert_called_with('blue')
         self.assertFalse(Path(self.env['GITHUB_STEP_SUMMARY']).exists())
 
-    def test_draining_browser_target_keeps_the_retiring_pod(self):
+    def test_healthy_browser_target_keeps_the_retiring_pod(self):
         gate = self.customer_gate(BROWSER_TARGET_GROUP_ARN='arn:browser')
         def states(group, port):
-            return {'old': 'draining'} if port == 8002 else {}
+            return {'old': 'healthy'} if port == 8002 else {}
         with patch.object(gate, 'targets', side_effect=states), \
              patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
-            with self.assertRaisesRegex(RuntimeError, 'still registered or draining'):
-                gate.wait_drained({'old'})
+            with self.assertRaisesRegex(RuntimeError, 'still serving new requests'):
+                gate.wait_for_deregistration({'old'})
 
-    def test_draining_the_customer_group_keeps_the_retiring_pod(self):
+    def test_draining_customer_group_allows_application_connections_to_finish(self):
         gate = self.customer_gate(LIVE_CUSTOMER='true')
-        with patch.object(gate, 'targets', side_effect=[{}, {'old': 'draining'}]), \
-             patch.object(cutover.time, 'monotonic', side_effect=[0, 301]):
-            with self.assertRaisesRegex(RuntimeError, 'retain old pods'):
-                gate.wait_drained({'old'})
+        with patch.object(gate, 'targets', side_effect=[{}, {'old': 'draining'}]):
+            gate.wait_for_deregistration({'old'})
 
     def test_customer_hostname_must_serve_the_published_operation(self):
         gate = self.customer_gate()

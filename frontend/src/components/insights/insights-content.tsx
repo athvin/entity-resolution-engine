@@ -1,6 +1,8 @@
 "use client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { FeaturePanel } from "@/components/ui/feature-panel";
+import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Sparkline } from "@/components/insights/sparkline";
 import {
@@ -81,7 +83,7 @@ const TILES: Tile[] = [
     // cluster the same amount of duplication, which is how a worsening corpus
     // looks flat.
     description:
-      "Records that share an entity with at least one other, as a share of the corpus. Counted by record rather than by group, so a five-record cluster weighs more than a pair.",
+      "Share of records that have at least one duplicate, counted by record, not by group.",
     value: (row) => percent(row.duplicate_rate),
     points: (series) => series.map((r) => r.duplicate_rate),
     change: (series) => delta(series, (r) => r.duplicate_rate, { scale: 100, suffix: " points" }),
@@ -89,7 +91,7 @@ const TILES: Tile[] = [
   {
     id: "duplicate-groups",
     title: "Duplicate groups",
-    description: "Entities holding more than one record.",
+    description: "Groups holding more than one record.",
     value: (row) => count(row.duplicate_groups),
     points: (series) => series.map((r) => r.duplicate_groups),
     change: (series) => delta(series, (r) => r.duplicate_groups),
@@ -99,8 +101,7 @@ const TILES: Tile[] = [
     title: "Largest group",
     // O7a kept this deliberately: a sudden jump here is the signature of an
     // over-merge, and an average cluster size hides it completely.
-    description:
-      "Records in the biggest entity. A sudden jump here is the signature of an over-merge, which an average cluster size hides completely.",
+    description: "Records in the biggest group. A sudden jump can be a sign of an over-merge.",
     value: (row) => count(row.largest_group),
     points: (series) => series.map((r) => r.largest_group),
     change: (series) => delta(series, (r) => r.largest_group),
@@ -108,13 +109,15 @@ const TILES: Tile[] = [
   {
     id: "review-backlog",
     title: "Review backlog",
-    description:
-      "Open review items. Growing faster than they are resolved means the gray band is too wide for the stewards you have.",
+    description: "Pairs still waiting for a person to decide.",
     value: (row) => count(row.review_backlog),
     points: (series) => series.map((r) => r.review_backlog),
     change: (series) => delta(series, (r) => r.review_backlog),
   },
 ];
+
+/** The first tile leads the page in the panel; the rest follow as rows. */
+const LEAD = TILES[0];
 
 /**
  * Resolution metrics over time (O7a's surface, built in O7b-1).
@@ -132,52 +135,93 @@ export function InsightsContent({ org }: { org: string }) {
   const newest = series[0];
 
   return (
-    <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="insights-page">
-      <div className="grid gap-4 sm:grid-cols-2">
-        {TILES.map((tile) => (
-          <Card key={tile.id} data-testid={`insight-${tile.id}`}>
-            <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-              <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-                {tile.title}
-              </CardTitle>
-              <CardDescription>{tile.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-2 p-4 pt-2 lg:p-6 lg:pt-2">
+    <div
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
+      data-testid="insights-page"
+    >
+      <PageHeader title="Insights" description="How your duplicates are changing, run by run." />
+
+      {LEAD && (
+        <FeaturePanel
+          title={LEAD.title}
+          description={LEAD.description}
+          data-testid={`insight-${LEAD.id}`}
+          figure={
+            newest && (
+              <p className="text-6xl leading-none font-light tracking-tight tabular-nums">
+                {LEAD.value(newest)}
+              </p>
+            )
+          }
+          finding={newest && (LEAD.change(series) ?? "one run so far, no trend yet")}
+        >
+          {insights.isPending ? (
+            <Skeleton className="h-44 w-full" />
+          ) : newest === undefined ? (
+            <p className="text-muted-foreground text-sm">
+              No runs yet. The first one starts the series.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Sparkline
+                points={LEAD.points(series)}
+                label={`${LEAD.title} over the last ${String(series.length)} run(s)`}
+                testId={`insight-${LEAD.id}-spark`}
+                className="h-44 gap-2"
+              />
+              <div className="text-muted-foreground flex justify-between text-xs" aria-hidden>
+                <span>Oldest run</span>
+                <span>Newest run</span>
+              </div>
+            </div>
+          )}
+        </FeaturePanel>
+      )}
+
+      <Card className="divide-y">
+        {TILES.slice(1).map((tile) => (
+          <div
+            key={tile.id}
+            className="grid gap-x-8 gap-y-3 p-4 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-center lg:px-6"
+            data-testid={`insight-${tile.id}`}
+          >
+            <div className="flex flex-col gap-1">
+              <h2 className="text-sm font-semibold">{tile.title}</h2>
+              <p className="text-muted-foreground max-w-prose text-sm">{tile.description}</p>
+            </div>
+            <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-end gap-x-4 gap-y-1">
               {insights.isPending ? (
-                <Skeleton className="h-16 w-full" />
+                <Skeleton className="col-span-2 h-16 w-full" />
               ) : newest === undefined ? (
-                <p className="text-muted-foreground text-sm">
+                <p className="text-muted-foreground col-span-2 text-sm">
                   No runs yet — the first one starts the series.
                 </p>
               ) : (
                 <>
-                  <p className="text-2xl font-medium tabular-nums">{tile.value(newest)}</p>
+                  <p className="text-3xl font-light tracking-tight tabular-nums">
+                    {tile.value(newest)}
+                  </p>
                   <Sparkline
                     points={tile.points(series)}
                     label={`${tile.title} over the last ${String(series.length)} run(s)`}
                     testId={`insight-${tile.id}-spark`}
                   />
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-muted-foreground col-span-2 text-xs">
                     {tile.change(series) ?? "one run so far — no trend yet"}
                   </p>
                 </>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         ))}
-      </div>
+      </Card>
 
       <SourceAttributionCard org={org} />
 
       <Card data-testid="insights-series">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Every snapshot
-          </CardTitle>
-          <CardDescription>
-            One row per run, newest first. Each is assembled in a single query over the corpus it
-            describes, so a snapshot cannot report numbers from two different moments.
-          </CardDescription>
+          <CardTitle className="text-sm font-semibold">Every snapshot</CardTitle>
+          <CardDescription>One row per run, newest first.</CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto p-0">
           {insights.isPending ? (
@@ -189,8 +233,8 @@ export function InsightsContent({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[46rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
-                  <th className="px-4 py-1.5 font-medium">Captured</th>
+                <tr className="text-muted-foreground border-b text-left text-xs">
+                  <th className="px-4 py-1.5 font-medium lg:pl-6">Captured</th>
                   <th className="py-1.5 pr-4 font-medium">Records</th>
                   <th className="py-1.5 pr-4 font-medium">Entities</th>
                   <th className="py-1.5 pr-4 font-medium">Dup. rate</th>
@@ -203,7 +247,9 @@ export function InsightsContent({ org }: { org: string }) {
               <tbody>
                 {series.map((row) => (
                   <tr key={row.run_id} className="border-b last:border-0" data-testid="insight-row">
-                    <td className="px-4 py-2 font-mono text-xs">{stamp(row.captured_at)}</td>
+                    <td className="px-4 py-2 font-mono text-xs lg:pl-6">
+                      {stamp(row.captured_at)}
+                    </td>
                     <td className="py-2 pr-4 tabular-nums">{count(row.records)}</td>
                     <td className="py-2 pr-4 tabular-nums">{count(row.entities)}</td>
                     <td className="py-2 pr-4 tabular-nums">{percent(row.duplicate_rate)}</td>
@@ -244,13 +290,10 @@ function SourceAttributionCard({ org }: { org: string }) {
   return (
     <Card data-testid="insight-sources">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Where the duplicates come from
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Where the duplicates come from</CardTitle>
         <CardDescription>
-          Per source, for the newest run. The corpus-wide rate says you have a problem; this says
-          which feed to go and fix. Counted by record, and the group count is kept separately — a
-          source can account for few duplicate records while appearing in many groups.
+          Which source to fix first, from the newest run. A source can hold few duplicate records
+          and still appear in many groups.
         </CardDescription>
       </CardHeader>
       <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
@@ -272,9 +315,9 @@ function SourceAttributionCard({ org }: { org: string }) {
                     {source.contributed_groups === 1 ? "" : "s"}
                   </span>
                 </div>
-                <div className="bg-muted mt-1 h-2 w-full rounded-sm">
+                <div className="bg-muted mt-1 h-1.5 w-full rounded-sm">
                   <div
-                    className="bg-brand h-2 w-(--bar-w) rounded-sm"
+                    className="bg-foreground/60 h-1.5 w-(--bar-w) rounded-sm"
                     style={
                       {
                         "--bar-w": `${String(Math.max((source.duplicate_records / worst) * 100, 1))}%`,

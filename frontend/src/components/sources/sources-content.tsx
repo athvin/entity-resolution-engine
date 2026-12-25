@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Database, Loader2, Upload } from "lucide-react";
+import { Loader2, Upload } from "lucide-react";
 
 import { AutoIngestPanel } from "@/components/sources/auto-ingest-panel";
 import { SourceAnalysisPanel } from "@/components/sources/source-analysis";
@@ -59,14 +59,10 @@ function ReceiptsPanel({ org }: { org: string }) {
   return (
     <Card data-testid="receipts">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Delivery receipts — did my file do anything?
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Recent deliveries</CardTitle>
         <CardDescription>
-          The last three columns are the screening: of the records a delivery landed, how many the
-          engine already knew, how many it wants a decision on, and how many are new. An em dash
-          means the delivery was never screened — a run that scored nothing, which is not the same
-          as nothing matching.
+          What each file changed, and how its records compared with the ones you already had. A dash
+          means they were not compared.
         </CardDescription>
       </CardHeader>
       <CardContent className="overflow-x-auto p-4 pt-2 lg:p-6 lg:pt-2">
@@ -77,7 +73,7 @@ function ReceiptsPanel({ org }: { org: string }) {
         ) : (
           <table className="w-full min-w-[36rem] text-sm">
             <thead>
-              <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+              <tr className="text-muted-foreground border-b text-left text-xs">
                 <th className="py-1.5 pr-4 font-medium">Source</th>
                 <th className="py-1.5 pr-4 font-medium">New</th>
                 <th className="py-1.5 pr-4 font-medium">Changed</th>
@@ -102,7 +98,7 @@ function ReceiptsPanel({ org }: { org: string }) {
                     <td className="py-2 pr-4 tabular-nums">{receipt.changed_count}</td>
                     <td className="text-muted-foreground py-2 pr-4 tabular-nums">
                       {receipt.unchanged_count}
-                      {noop && " — identical delivery, not a failure"}
+                      {noop && " (same file as before)"}
                     </td>
                     <td className="py-2 pr-4 tabular-nums">{receipt.tombstone_count}</td>
                     {/*
@@ -224,9 +220,12 @@ function SourceCard({
   }
 
   return (
-    <Card
+    <li
       data-testid={`source-${name}`}
-      className={cn(dragging && "border-brand")}
+      className={cn(
+        "grid gap-x-6 gap-y-3 p-4 lg:grid-cols-[12rem_minmax(0,1fr)] lg:px-6",
+        dragging && "bg-brand-subtle",
+      )}
       onDragOver={(event) => {
         if (!isSteward) return;
         event.preventDefault();
@@ -243,21 +242,8 @@ function SourceCard({
         if (file) deliver(file);
       }}
     >
-      <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <span className="bg-brand-subtle text-brand-ink flex size-8 items-center justify-center rounded-lg">
-            <Database className="size-4" />
-          </span>
-          {name}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 p-4 pt-2 lg:p-6 lg:pt-2">
-        <p className="text-muted-foreground text-sm">
-          {isSteward
-            ? "Drop a CSV here or choose a file — the import runs as an incremental job."
-            : "Read-only: importing needs the steward role."}
-        </p>
-        {activationId && <ActivationStatus org={org} ds={ds} id={activationId} />}
+      <h2 className="pt-2 text-sm font-semibold">{name}</h2>
+      <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
         {isSteward && (
           <div className="flex items-center gap-3">
             <input
@@ -295,8 +281,13 @@ function SourceCard({
         {/* #1614: what the latest delivery says the key, change time and
             mapping should be, and whether its rows fit the dataset's grain. */}
         {isSteward && <SourceAnalysisPanel org={org} ds={ds} source={name} />}
-      </CardContent>
-    </Card>
+        {activationId && (
+          <div className="w-full">
+            <ActivationStatus org={org} ds={ds} id={activationId} />
+          </div>
+        )}
+      </div>
+    </li>
   );
 }
 
@@ -309,7 +300,7 @@ export function SourcesContent({ org }: { org: string }) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="sources-page"
     >
       <PageHeader
@@ -342,17 +333,24 @@ export function SourcesContent({ org }: { org: string }) {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {sources.data?.sources.map((source) => (
-            <SourceCard
-              key={source.name}
-              org={org}
-              name={source.name}
-              isSteward={isSteward}
-              activationId={source.last_activation_id}
-            />
-          ))}
-        </div>
+        <Card>
+          <p className="text-muted-foreground border-b p-4 text-sm lg:px-6">
+            {isSteward
+              ? "Drop a CSV on a source, or import a file. Only new and changed records are processed."
+              : "Read-only: importing needs the steward role."}
+          </p>
+          <ul className="divide-y">
+            {sources.data?.sources.map((source) => (
+              <SourceCard
+                key={source.name}
+                org={org}
+                name={source.name}
+                isSteward={isSteward}
+                activationId={source.last_activation_id}
+              />
+            ))}
+          </ul>
+        </Card>
       )}
 
       {/* Auto-ingest sits ABOVE receipts: it answers "where do I put the
@@ -361,17 +359,15 @@ export function SourcesContent({ org }: { org: string }) {
 
       <ReceiptsPanel org={org} />
 
-      <Card>
-        <CardContent className="text-muted-foreground flex flex-wrap items-center gap-2 p-4 text-xs">
-          Every import runs as a job.
-          <Link
-            href={`/${org}/${ds}/runs`}
-            className="text-brand-ink font-medium underline-offset-4 hover:underline"
-          >
-            Watch imports land in Runs
-          </Link>
-        </CardContent>
-      </Card>
+      <p className="text-muted-foreground text-sm">
+        Every import runs as a job.{" "}
+        <Link
+          href={`/${org}/${ds}/runs`}
+          className="text-brand-ink font-medium underline-offset-4 hover:underline"
+        >
+          Watch it in Runs
+        </Link>
+      </p>
     </div>
   );
 }

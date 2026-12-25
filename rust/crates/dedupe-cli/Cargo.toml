@@ -21,7 +21,6 @@ path = "src/main.rs"
 dedupe-core = { path = "../dedupe-core" }
 clap = { workspace = true }
 anyhow = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 er-obs = { version = "0.1.0", path = "../er-obs" }
 

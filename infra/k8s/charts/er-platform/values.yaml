@@ -23,7 +23,11 @@ images:
   api:
     repository: er-api
     tag: "" # overrides images.tag when set
-    digest: "" # sha256:…; takes precedence over any tag (§14.2 promote-by-digest)
+    digest: "" # active colour; deploy scripts move it only at cutover
+  migrator:
+    repository: er-api
+    tag: ""
+    digest: "" # candidate used only by schema and read-only planning hooks
   web:
     repository: er-web
     tag: ""
@@ -65,14 +69,14 @@ erserver:
   # The account the per-tenant export reader roles live in (#1240); the chart
   # builds their ARNs from it and tenant-runners.json.
   awsAccountId: "797781631727"
-  # #1662: who an S3 connection's role must trust. The chart derives the
-  # `aws:PrincipalArn` pattern its trust policy narrows this account's root to,
-  # arn:aws:iam::<awsAccountId>:role/er-<environment>-*, and sets it as
-  # ER_CONNECTION_PRINCIPAL_ARN_LIKE; er-api serves it at
+  # #1848: who an S3 connection's role must trust — the environment's one
+  # connector role, arn:aws:iam::<awsAccountId>:role/er-<environment>-connector-pod,
+  # set as ER_CONNECTION_PRINCIPAL_ARN; er-api serves it at
   # GET …/connections/aws-principal. Derived rather than written out, so a prod
-  # install cannot advertise dev's roles. Disabled renders no variable, and the
-  # route answers 503 instead of guessing an account. The roles it names hold
-  # the AssumeRole grant in envs/{dev,prod}/pod_identity.tf.
+  # install cannot advertise dev's role. Disabled renders no variable, and the
+  # route answers 503 instead of guessing a role. The role is
+  # modules/connector-identity, bound tag-free to the er-dispatcher
+  # ServiceAccount: the only identity that may assume a customer's role.
   connectionPrincipal:
     enabled: true
   # s3://{lake.bucket}/{lake.prefix}/{ns}/ — §7.3's nonprod layout. prefix
@@ -165,15 +169,10 @@ costRoll:
 # testing what is already in production. That failure looks like success, which
 # is the worst kind, so the shape makes it unrepresentable.
 #
-# DEFAULTS ARE A SINGLE LIVE COLOUR. `blue` at one replica, `green` at zero and
-# pinning no images, so an install that knows nothing about colours — kind, a
-# developer namespace, `make dev-up` — gets exactly the topology it had before,
-# one serving pod, plus a second Deployment scaled to zero. The rendered
-# difference against the previous chart is the Deployment's name and one label.
-#
-# ADOPTING THIS COSTS ONE RESTART. The Deployment is renamed `web-api` ->
-# `web-api-blue`, so the first upgrade after this lands deletes the old object
-# and creates the new one. Every upgrade after that can be a cutover.
+# THE ACTIVE COLOUR RUNS TWO REPLICAS. Rolling updates and its disruption budget
+# keep one available through secret rotation and node drains. `green` starts at
+# zero and deployment stages it at the same replica count. values-kind.yaml
+# retains one active replica for its single-node, two-vCPU capacity budget.
 #
 # CI stages the inactive colour from this chart and freezes the live colour
 # from the installed release. During cutover both manifests are frozen while
@@ -186,7 +185,7 @@ color:
     frozenManifest: ""
     customerApi: false
     browserApp: false
-    replicas: 1
+    replicas: 2
     api: { tag: "", digest: "" }
     web: { tag: "", digest: "" }
     # A digest selects the independently packaged workspace for this colour.
@@ -204,9 +203,10 @@ color:
 api:
   replicas: 1
   service:
-    # A node port for the `er-api` Service. Unset, it is ClusterIP, as in every
-    # deployed environment (er-api is on no load balancer, §4.1). Only kind's
-    # full-stack tier sets it, where the cluster config maps the node port to a
+    # A node port for the `er-api` Service. Unset, it is ClusterIP. Production
+    # customer traffic reaches these pods through Terraform-managed ALB target
+    # groups, not through this Service's node port. Only kind's full-stack tier
+    # sets it, where the cluster config maps the node port to a
     # loopback port on the host so the host's BFF and Playwright can reach it
     # without a `kubectl port-forward` (values-kind-fullstack.yaml).
     nodePort: null
@@ -256,8 +256,9 @@ dispatcher:
   # UTC). The new pod was serving in 4s; the run finished all eight stages
   # `succeeded` in 52s, every stage `launches == 1` (adopted, not relaunched),
   # and no job or task row was left `dispatching`/`running` afterwards. The
-  # drain is seconds; 60s stands.
-  terminationGracePeriodSeconds: 60
+  # One webhook drain alone can take 8 × 10s. Ten minutes also covers the
+  # executor and recovery passes that share the same sequential loop.
+  terminationGracePeriodSeconds: 600
   resources:
     # The dispatcher claims, plans, runs the executor's passes and the watch,
     # and runs control tasks — all Postgres writes. It opens no lake: the
@@ -288,6 +289,9 @@ dispatcher:
 # The Kubernetes executor (batch-orchestration-design §6): one Job per task
 # attempt, rendered by the dispatcher from the mounted task template.
 executor:
+  # Planning digests with active jobs. Deploy fills this before rendering so
+  # every accepted task template remains mounted while its run is in flight.
+  retainedDigests: []
   # Launch gate (§7.2): queued|running pod rows across orgs. Three since the
   # Standard vCPU quotas were granted at 64 (both On-Demand L-1216C47A and Spot
   # L-34B43A08, verified against the account rather than assumed — an earlier
@@ -335,17 +339,15 @@ executor:
     maintenance: er-task-maintenance
 
 # The schema reconciliation the deploy drives (the entity framework's
-# "Upgrades"). The control plane migrates in the web-api pod's init container
-# (not a value: it is how the pod boots). The tenant half is this:
+# "Upgrades"). The control plane and read-only lake plan use candidate-image
+# pre-upgrade hooks. The tenant apply runs after cutover under the new dispatcher.
 tenantMigrate:
-  # The post-upgrade hook Job that reconciles every active tenant's lake and
-  # prints the per-tenant report; off only for a chart install with no tenants
-  # to sweep.
+  # The post-cutover sweep enqueues one low-priority reconciliation job per
+  # active dataset and prints the per-dataset report; off only when no lakes exist.
   enabled: true
-  # How long `er-server migrate-tenants` waits for the dispatcher to run the
-  # sweep's jobs before reporting the stragglers as `timeout` (and failing the
-  # hook). A tenant mid-run holds its lake until that run finishes; its own job
-  # start reconciles the lake anyway.
+  # How long `er-server migrate-tenants` waits before reporting stragglers as
+  # `busy` and letting the release continue. Their jobs remain queued or running;
+  # every lake job reconciles first, and the daily sweep retries the position.
   timeoutSeconds: 1800
   drift:
     # The same sweep on a timer: catches a lake altered or restored behind the
@@ -393,11 +395,10 @@ otel:
   # which no chart has ever carried. Empty means "use the compiled default".
   logLevel: ""
 
-# The §4.1 edge: internal ALB shared across dev namespaces via group.name,
-# hostname published by external-dns into Cloudflare (unproxied). DISABLED by
-# default — task 1.4 (ALB controller/IngressClass, external-dns, the wildcard
-# cert) is blocked on user-side items; flip this on with the real class name
-# and certificate ARN once 1.4 lands.
+# The §4.1 edge: shared ALB joined via group.name, with external-dns publishing
+# its hostname into Cloudflare (unproxied). Disabled for chart-local installs;
+# production uses envs/prod/edge.tf and TargetGroupBindings for both the web
+# and customer API target groups.
 ingress:
   enabled: false
   className: alb

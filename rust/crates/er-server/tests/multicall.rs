@@ -123,6 +123,23 @@ fn invoked_as_er_server_the_subcommands_still_work() {
     );
     assert!(!out.status.success());
 
+    let out = output_retrying_etxtbsy(
+        Command::new(dir.join("er-server"))
+            .args(["migrate-tenants", "--plan"])
+            .env_remove("ER_PG_DSN"),
+    )
+    .expect("runs");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        combined.contains("ER_PG_DSN is required for migrate-tenants"),
+        "migrate-tenants --plan was not accepted: {combined}"
+    );
+    assert!(!out.status.success());
+
     // An unknown subcommand must NOT be swallowed into "serve the API": that is
     // how a typo in a chart template would turn into a silently wrong pod.
     let out = output_retrying_etxtbsy(

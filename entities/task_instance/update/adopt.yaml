@@ -1,7 +1,7 @@
 kind: statement
 operation: update
 mode: partial
-description: "A new dispatcher epoch takes ownership of every live claimed row at start-up, after the job half (§6.6)."
+description: "A new dispatcher epoch takes ownership of every live claimed row at start-up, after the job half (§6.6). Control tasks run inside the old dispatcher, so a running control row returns to scheduled and is claimed again; pod rows retain their external execution state for reconciliation."
 params:
   - { name: owner_epoch, type: varchar }
 returns: entity

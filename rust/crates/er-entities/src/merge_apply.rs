@@ -72,6 +72,25 @@ impl MergeApply {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            merge_preview_id: row.try_get("merge_preview_id")?,
+            job_id: row.try_get("job_id")?,
+            fingerprint: row.try_get("fingerprint")?,
+            status: row.try_get("status")?,
+            preimage: row.try_get("preimage")?,
+            detail: row.try_get("detail")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -154,22 +173,11 @@ WHERE org_id = $1 AND dataset_id = $2 AND merge_preview_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Applies a crash or a budget stop left in APPLYING, oldest first — resumed before anything new begins.
@@ -199,22 +207,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -245,22 +242,11 @@ RETURNING id, org_id, dataset_id, merge_preview_id, job_id, fingerprint, status,
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// APPLYING → a terminal state, exactly once.
@@ -292,21 +278,10 @@ RETURNING id, org_id, dataset_id, merge_preview_id, job_id, fingerprint, status,
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::MergeApply {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                merge_preview_id: row.get("merge_preview_id"),
-                job_id: row.get("job_id"),
-                fingerprint: row.get("fingerprint"),
-                status: row.get("status"),
-                preimage: row.get("preimage"),
-                detail: row.get("detail"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::MergeApply::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

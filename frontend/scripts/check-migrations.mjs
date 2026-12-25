@@ -24,8 +24,8 @@
  * gate is the missing half of that asymmetry, expressed in the only place it
  * can be: the committed SQL.
  *
- * The eight migrations in the tree today are all `CREATE`, so this gate starts
- * green — it is a tripwire for the ninth, not a cleanup.
+ * Historical migrations predate the per-object and concurrency rules. Their
+ * exemptions document that history; new migrations must satisfy the rules.
  *
  * ## What is refused
  *
@@ -56,12 +56,12 @@
  * window of one transaction, while one that drops it and stops has given up an
  * invariant permanently and silently.
  *
- * So a swap is a finding only when the same migration adds nothing back.
- * `0007_thick_cyclops.sql` is the worked example in the tree: it drops three
- * indexes and a primary key, and adds the dataset-scoped replacements for all
- * four. Treating that as a hard break would have forced an `er-contract` marker
- * onto something correct — and a marker demanded where it is not warranted is
- * how the escape hatch becomes reflexive.
+ * So a swap is a finding unless the same migration re-adds the same named
+ * object. An unrelated add cannot excuse a dropped guarantee. Index builds on
+ * existing tables must also use `CONCURRENTLY`; a plain build beside its new
+ * table remains safe because no old pod can hold a lock on that table yet.
+ * `0007_thick_cyclops.sql` is the historical counterexample: differently named
+ * replacements and blocking builds would be refused in a new migration.
  *
  * ## The contract escape hatch
  *
@@ -86,6 +86,20 @@ import process from "node:process";
 /** The marker that opts a file out, and the minimum justification length. */
 const CONTRACT_MARKER = "er-contract:";
 const CONTRACT_MIN_REASON = 30;
+const HISTORICAL_EXEMPTIONS = new Map([
+  [
+    "0007_thick_cyclops.sql",
+    "dataset scoping shipped before same-object swaps and concurrent indexes were required",
+  ],
+  [
+    "0008_dark_hemingway.sql",
+    "audit indexes shipped before concurrent builds on existing tables were required",
+  ],
+  [
+    "0011_slim_santa_claus.sql",
+    "identity index shipped before concurrent builds on existing tables were required",
+  ],
+]);
 
 /**
  * Hard breaks: the old pod's SQL fails outright. Applied to SQL with comments
@@ -98,15 +112,6 @@ const HARD = [
   { re: /\bRENAME\s+(COLUMN|TO|CONSTRAINT)\b/i, what: "RENAME" },
   { re: /\bALTER\s+COLUMN\s+"?[\w]+"?\s+(SET\s+DATA\s+)?TYPE\b/i, what: "ALTER COLUMN … TYPE" },
   { re: /\bSET\s+NOT\s+NULL\b/i, what: "SET NOT NULL" },
-];
-
-/**
- * Invariant swaps: safe when the same migration adds a replacement, a silent
- * loss of a guarantee when it does not. See the header.
- */
-const SWAP = [
-  { re: /\bDROP\s+CONSTRAINT\b/i, what: "DROP CONSTRAINT", adds: /\bADD\s+CONSTRAINT\b/i },
-  { re: /\bDROP\s+INDEX\b/i, what: "DROP INDEX", adds: /\bCREATE\s+(UNIQUE\s+)?INDEX\b/i },
 ];
 
 /**
@@ -202,6 +207,90 @@ export function nullabilityOffenders(sql) {
   return out;
 }
 
+const IDENTIFIER = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)`;
+const QUALIFIED_IDENTIFIER = String.raw`${IDENTIFIER}(?:\.${IDENTIFIER})?`;
+const DROP_INDEX = new RegExp(
+  String.raw`\bDROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?(${QUALIFIED_IDENTIFIER})`,
+  "gi",
+);
+const CREATE_INDEX = new RegExp(
+  String.raw`\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+(CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(${QUALIFIED_IDENTIFIER})\s+ON\s+(${QUALIFIED_IDENTIFIER})`,
+  "gi",
+);
+const CREATE_TABLE = new RegExp(
+  String.raw`\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(${QUALIFIED_IDENTIFIER})`,
+  "gi",
+);
+const ALTER_TABLE = String.raw`\bALTER\s+TABLE\s+(?:ONLY\s+)?(${QUALIFIED_IDENTIFIER})`;
+const DROP_CONSTRAINT = new RegExp(
+  String.raw`${ALTER_TABLE}\s+DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(${IDENTIFIER})`,
+  "gi",
+);
+const ADD_CONSTRAINT = new RegExp(
+  String.raw`${ALTER_TABLE}\s+ADD\s+CONSTRAINT\s+(${IDENTIFIER})`,
+  "gi",
+);
+
+function identifierParts(identifier) {
+  return [...identifier.matchAll(new RegExp(IDENTIFIER, "g"))].map(([part]) => {
+    if (!part.startsWith('"')) return part.toLowerCase();
+    return part.slice(1, -1).replaceAll('""', '"');
+  });
+}
+
+function objectName(identifier) {
+  return identifierParts(identifier).at(-1);
+}
+
+function relationName(identifier) {
+  return identifierParts(identifier).join(".");
+}
+
+function indexName(identifier, table) {
+  const parts = identifierParts(identifier);
+  const name = parts.at(-1);
+  if (parts.length > 1) return parts.join(".");
+  const tableParts = identifierParts(table);
+  if (tableParts.length < 2) return name;
+  return `${tableParts.slice(0, -1).join(".")}.${name}`;
+}
+
+/** Every dropped invariant without a same-named replacement. */
+export function invariantSwapOffenders(sql) {
+  const addedIndexes = new Set(
+    [...sql.matchAll(CREATE_INDEX)].map((match) => indexName(match[2], match[3])),
+  );
+  const addedConstraints = new Set(
+    [...sql.matchAll(ADD_CONSTRAINT)].map(
+      (match) => `${relationName(match[1])}.${objectName(match[2])}`,
+    ),
+  );
+  const out = [];
+  for (const match of sql.matchAll(DROP_INDEX)) {
+    const name = relationName(match[1]);
+    if (!addedIndexes.has(name)) out.push(`DROP INDEX ${name} with no same-object replacement`);
+  }
+  for (const match of sql.matchAll(DROP_CONSTRAINT)) {
+    const name = `${relationName(match[1])}.${objectName(match[2])}`;
+    if (!addedConstraints.has(name))
+      out.push(`DROP CONSTRAINT ${name} with no same-object replacement`);
+  }
+  return out;
+}
+
+/** Every index build that can lock writes on a table visible to old code. */
+export function blockingIndexOffenders(sql) {
+  const newTables = new Set([...sql.matchAll(CREATE_TABLE)].map((match) => relationName(match[1])));
+  const out = [];
+  for (const match of sql.matchAll(CREATE_INDEX)) {
+    if (match[1] || newTables.has(relationName(match[3]))) continue;
+    out.push(
+      `CREATE INDEX ${objectName(match[2])} without CONCURRENTLY on existing table ${relationName(match[3])}`,
+    );
+  }
+  return out;
+}
+
 /**
  * Does this file carry a justified contract marker?
  *
@@ -251,24 +340,24 @@ export function findBreakingMigrations(dir) {
     .sort();
   for (const name of files) {
     const raw = readFileSync(path.join(dir, name), "utf8");
-    const { exempt, reason } = contractExemption(raw);
+    const marker = contractExemption(raw);
+    const historicalReason = HISTORICAL_EXEMPTIONS.get(name);
+    const exempt = marker.exempt || historicalReason !== undefined;
+    const reason = marker.exempt ? marker.reason : (historicalReason ?? "");
     const sql = stripNoise(raw);
 
     const hits = HARD.filter((rule) => rule.re.test(sql)).map((rule) => rule.what);
     for (const clause of nullabilityOffenders(sql)) {
       hits.push(`ADD COLUMN … NOT NULL with no DEFAULT (${clause})`);
     }
-    // A swap counts only when nothing is added back in the same migration.
-    for (const rule of SWAP) {
-      if (!rule.re.test(sql)) continue;
-      if (rule.adds.test(sql)) {
-        console.log(`  ${name}: ${rule.what} with a replacement in the same migration — fine`);
-        continue;
-      }
-      hits.push(`${rule.what} with no replacement in the same migration`);
-    }
+    hits.push(...invariantSwapOffenders(sql), ...blockingIndexOffenders(sql));
     if (hits.length === 0) continue;
 
+    const historical = HISTORICAL_EXEMPTIONS.get(name);
+    if (historical) {
+      console.log(`  ${name}: ${hits.join(", ")} — historical exemption: ${historical}`);
+      continue;
+    }
     if (exempt) {
       console.log(`  ${name}: ${hits.join(", ")} — exempt: ${reason.slice(0, 120)}`);
       continue;

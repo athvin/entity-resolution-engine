@@ -21,6 +21,11 @@ for tree in rust frontend; do
     echo "${tree}=false" >> "$GITHUB_OUTPUT"
   fi
 done
+# The archive helper changes what goes into the web image even when the
+# frontend sources are untouched.
+if printf '%s\n' "$changed" | grep -E '^scripts/ci/images-previous-static.sh$' >/dev/null; then
+  echo "frontend=true" >> "$GITHUB_OUTPUT"
+fi
 # A change to this workflow rebuilds both.
 if printf '%s\n' "$changed" | grep -E '^\.github/workflows/images\.yml$' >/dev/null; then
   echo "rust=true" >> "$GITHUB_OUTPUT"

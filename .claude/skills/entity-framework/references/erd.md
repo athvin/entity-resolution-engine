@@ -139,6 +139,17 @@ erDiagram
         timestamp created_at
         timestamp updated_at
     }
+    connection_checks {
+        varchar id PK
+        varchar org_id FK
+        varchar connection_id FK
+        timestamp claimed_at
+        timestamp finished_at
+        boolean ok
+        varchar detail
+        timestamp created_at
+        timestamp updated_at
+    }
     contact_submissions {
         varchar id PK
         varchar topic "in {general, support}"
@@ -284,6 +295,22 @@ erDiagram
         varchar call_state "in {in_flight, none}"
         varchar account_id
         varchar detail
+        timestamp created_at
+        timestamp updated_at
+    }
+    mail_deliveries {
+        varchar id PK
+        varchar job_id FK
+        varchar org_id FK
+        varchar recipient
+        varchar template
+        json params
+        varchar state "in {failed, pending, sent}"
+        bigint attempt
+        bigint max_attempts
+        timestamp next_attempt_at
+        varchar error
+        timestamp sent_at
         timestamp created_at
         timestamp updated_at
     }
@@ -857,6 +884,8 @@ erDiagram
     config_versions }o--|| datasets : "dataset_id → id"
     connections }o--|| orgs : "org_id → id"
     connections }o..|| salesforce_connections : "salesforce_connection_id → id"
+    connection_checks }o--|| orgs : "org_id → id"
+    connection_checks }o--|| connections : "connection_id → id"
     datasets }o--|| orgs : "org_id → id"
     dataset_bindings }o--|| orgs : "org_id → id"
     dataset_bindings }o--|| datasets : "dataset_id → id"
@@ -874,6 +903,8 @@ erDiagram
     lead_conversion_applies }o--|| orgs : "org_id → id"
     lead_conversion_applies }o--|| datasets : "dataset_id → id"
     lead_conversion_applies }o--|| lead_conversions : "lead_conversion_id → id"
+    mail_deliveries }o--|| jobs : "job_id → id"
+    mail_deliveries }o--|| orgs : "org_id → id"
     matching_models }o--|| orgs : "org_id → id"
     matching_models }o--|| datasets : "dataset_id → id"
     merge_applies }o--|| orgs : "org_id → id"
@@ -978,6 +1009,7 @@ erDiagram
 | `config_job_orders` | Orders the work from dataset publications and activations across retries. |
 | `config_versions` | A versioned config document for a tenant: its YAML, hash and publish state. |
 | `connections` | An org's connection to an external system — a credential and an endpoint, plus the directions it may carry data in — set up once and attached to any number of datasets. Provider-agnostic: what a provider adds (Salesforce's OAuth credential, S3's role to assume) is either non-secret `settings` here or a provider-detail row this one points at. A Salesforce connection SHARES its id with its `salesforce_connections` row, so every extract job, cursor, writeback policy and delegated grant that names the old id names this connection unchanged. Not history: true, for the reason salesforce_connection gives — the row is safe today, but a provider that stores a secret reference here must not have it copied into an append-only companion. |
+| `connection_checks` | One request to test an S3 connection, and what the test found (#1848). Only the connector — the dispatcher, the one process whose AWS identity may assume a customer's role — can run an S3 test, so the API writes this row and waits on it while the connector claims it, runs the test and writes the outcome (also recorded as the connection's health). A request nobody claimed while it was fresh is never run late: the caller has stopped waiting and the next test asks again. Rows are short-lived and purged after a day. Not history. |
 | `contact_submissions` | A durable website inquiry and the state of its delivery to a DupeZero inbox. |
 | `datasets` | One of a tenant's resolution domains: its own lake location, config pointer, entity type and lifecycle state. The lake env points at a DuckLake catalog of its own (a METADATA_SCHEMA inside the org's metadata database, or a file catalog locally), so two datasets never share tables. |
 | `dataset_bindings` | A connection attached to one dataset in one direction (#1605). A SOURCE binding (ingress) names the config source it feeds, what to read and how often; a DESTINATION binding (egress) names which results to deliver, in what format, when, and under what path. One connection may back many datasets, and a dataset may have many of each. A source binding's cron rides on the existing `schedules` machinery: the binding owns one `extract` schedule and removing the binding removes it — there is no second scheduler. |
@@ -987,6 +1019,7 @@ erDiagram
 | `jobs` | A unit of work on the dispatcher's queue: its kind, params, lifecycle state and retry bookkeeping. |
 | `lead_conversions` | A proposed conversion of a duplicate Lead into the existing Contact it resolved with (#520): the Lead, the target Contact, both records' revision tokens at the pinned snapshot, and the writeback policy revisions for both objects. Reviewed and approved by fingerprint like a merge preview; applied through the same journal discipline. Conversion is not reversible in Salesforce. |
 | `lead_conversion_applies` | The apply of one approved Lead conversion (#520): at most one per proposal, the convertLead call journaled IN FLIGHT before it is made, the outcome after. An in-flight call is reconciled by re-reading the Lead (IsConverted, ConvertedContactId); a Lead already converted into the same Contact outside DupeZero is recorded, not retried. Not reversible in Salesforce. |
+| `mail_deliveries` | A durable run-report email recorded in the job-settle transaction and sent later by the dispatcher. |
 | `matching_models` | An immutable version of a tenant's matching model: the settings document the engine scores against, its hash, provenance and activation state. |
 | `merge_applies` | The apply of one approved merge preview to Salesforce (#995). At most one per preview — the unique index is what makes APPROVED → APPLYING atomic — and it settles exactly once into applied, failed, skipped_stale or applied_externally. The preimage (members' live revision and the proposal's snapshot fields) is written before any mutation. |
 | `merge_apply_operations` | One provider mutation of an apply (#995) — the master field update, or one merge of up to two victims — written IN FLIGHT before the call and settled after it. An operation found in flight on resume is never replayed blind: the apply re-reads Salesforce to decide whether it landed. |

@@ -8,7 +8,7 @@ repository.workspace = true
 
 # The parsed-and-validated entity YAML model: the closed eight-type vocabulary,
 # the `generate` block, and the `Catalog`. Dependency-light on purpose (serde +
-# the YAML reader only) — the conversions into `er-schema`/`ff-analysis` types
+# the YAML reader only) — the conversions into `er-schema`/analyser types
 # live in the crates that consume them, so this crate never pulls a DB or a
 # planner into its build graph.
 [dependencies]

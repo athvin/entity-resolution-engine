@@ -275,6 +275,8 @@ resource "aws_lb" "edge" {
   # catch first anyway.
   enable_deletion_protection = true
 
+  idle_timeout = 60
+
   # Reject requests carrying headers the ALB cannot parse, rather than
   # forwarding them for the application to interpret differently than the ALB
   # did. Request-smuggling hygiene; off by default.
@@ -305,9 +307,16 @@ resource "aws_lb_target_group" "web" {
     unhealthy_threshold = 3
   }
 
-  # The pods are `Recreate`-strategy and behind a blue/green cutover, so a long
-  # drain buys nothing; 30s is enough for in-flight requests to finish.
-  deregistration_delay = 30
+  # Matches the one-hour application connection drain: a deregistering target
+  # receives no new requests, while an export already streaming through it can
+  # finish before the old colour's pod is retired.
+  deregistration_delay = 3600
+
+  stickiness {
+    enabled         = true
+    type            = "lb_cookie"
+    cookie_duration = 300
+  }
 
   tags = {
     Name = "er-prod-web"
@@ -330,7 +339,7 @@ resource "aws_lb_target_group" "customer_api" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 30
+  deregistration_delay = 3600
 
   health_check {
     path                = "/readyz"
@@ -349,7 +358,7 @@ resource "aws_lb_target_group" "browser" {
   protocol             = "HTTP"
   target_type          = "ip"
   vpc_id               = module.network.vpc_id
-  deregistration_delay = 30
+  deregistration_delay = 3600
 
   health_check {
     path                = "/readyz"
@@ -444,6 +453,10 @@ resource "aws_lb_listener_rule" "api_v1" {
         arn    = aws_lb_target_group.customer_api.arn
         weight = var.customer_api_traffic_percent
       }
+      stickiness {
+        enabled  = true
+        duration = 300
+      }
     }
   }
 
@@ -526,6 +539,10 @@ resource "aws_lb_listener_rule" "browser_assets" {
       target_group {
         arn    = aws_lb_target_group.browser.arn
         weight = 100
+      }
+      stickiness {
+        enabled  = true
+        duration = 300
       }
     }
   }

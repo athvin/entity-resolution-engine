@@ -64,10 +64,16 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  // Windows drives mounted into WSL send no file events, so a save would go
+  // unseen. Set only by hand, for a local `next dev`.
+  ...(process.env.ERWEB_DEV_POLL_MS
+    ? { watchOptions: { pollIntervalMs: Number(process.env.ERWEB_DEV_POLL_MS) } }
+    : {}),
   reactStrictMode: true,
   agentRules: false,
   // The BFF is the only network boundary; the browser never talks to erserver directly.
   poweredByHeader: false,
+  generateBuildId: () => process.env.GIT_SHA ?? "development",
   headers() {
     return Promise.resolve([{ source: "/:path*", headers: SECURITY_HEADERS }]);
   },

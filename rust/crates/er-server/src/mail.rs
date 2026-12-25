@@ -6,7 +6,8 @@
 //!
 //! Account email is synchronous. An unavailable backend returns 503, so an
 //! invite caller can provide a link directly and password reset can preserve
-//! its enumeration-safe response.
+//! its enumeration-safe response. Run reports instead use the durable outbox:
+//! settlement records messages atomically, and the dispatcher drains them later.
 //!
 //! **Transport is the SES API, not SES's SMTP interface.** The SMTP interface
 //! cannot accept credentials derived from temporary ones, which is the whole
@@ -174,6 +175,98 @@ pub fn render(message: &Message) -> Result<Rendered, MailError> {
         }
         other => Err(MailError::Invalid(format!("unknown template {other:?}"))),
     }
+}
+
+/// Record run reports in the same transaction that settles their job.
+///
+/// # Errors
+/// Propagates a Postgres lookup or outbox insert failure, rolling back settlement.
+pub async fn record_run_report(
+    client: &impl tokio_postgres::GenericClient,
+    settled: &crate::Job,
+    entity_counts: &[(String, i64)],
+) -> Result<(), tokio_postgres::Error> {
+    let Some(org) = er_entities::org::read::by_id(client, &settled.org_id)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(());
+    };
+    for message in
+        crate::dispatcher::run_report_messages(&org.name, &org.env, settled, entity_counts)
+    {
+        er_entities::mail_delivery::create::enqueue(
+            client,
+            &er_ids::new_v7(),
+            &settled.id,
+            &settled.org_id,
+            &message.to,
+            &message.template,
+            &serde_json::json!(message.params),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Send due run reports, up to `budget`. Network delivery happens only after
+/// the job and its durable outbox rows have committed.
+///
+/// # Errors
+/// Propagates a Postgres claim or result-recording failure.
+pub async fn drain(
+    client: &tokio_postgres::Client,
+    mailer: &Mailer,
+    budget: usize,
+) -> Result<usize, tokio_postgres::Error> {
+    let mut attempted = 0;
+    for _ in 0..budget {
+        let Some(row) = er_entities::mail_delivery::update::claim(client)
+            .await?
+            .into_iter()
+            .next()
+        else {
+            break;
+        };
+        attempted += 1;
+        let Ok(params) = serde_json::from_value(row.params) else {
+            er_entities::mail_delivery::update::settle(
+                client,
+                false,
+                false,
+                Some("stored template parameters are not an object"),
+                &row.id,
+            )
+            .await?;
+            continue;
+        };
+        let message = Message {
+            to: row.recipient,
+            template: row.template,
+            params,
+            org: None,
+        };
+        let (delivered, retryable, error) = match mailer.send(&message).await {
+            Ok(()) => (true, false, None),
+            Err(MailError::Invalid(error)) => (false, false, Some(error)),
+            Err(MailError::NotConfigured) => {
+                (false, true, Some("email is not configured".to_string()))
+            }
+            Err(MailError::Transport { .. }) => {
+                (false, true, Some("mail transport failed".to_string()))
+            }
+        };
+        er_entities::mail_delivery::update::settle(
+            client,
+            delivered,
+            retryable,
+            error.as_deref(),
+            &row.id,
+        )
+        .await?;
+    }
+    Ok(attempted)
 }
 
 /// How this environment sends mail.

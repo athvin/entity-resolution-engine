@@ -92,6 +92,26 @@ impl ContactSubmission {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            topic: row.try_get("topic")?,
+            name: row.try_get("name")?,
+            reply_email: row.try_get("reply_email")?,
+            message: row.try_get("message")?,
+            state: row.try_get("state")?,
+            attempt: row.try_get("attempt")?,
+            retry_count: row.try_get("retry_count")?,
+            due_at: row.try_get("due_at")?,
+            failure: row.try_get("failure")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -126,23 +146,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -168,23 +176,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -211,23 +207,11 @@ WHERE id = $1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Count overdue and unresolved contact submissions without selecting personal information.
@@ -298,23 +282,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Flag leases and SES delivery acknowledgments that passed their deadline for operator reconciliation.
@@ -338,23 +310,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Apply an SES event to the fenced attempt. A delivery can resolve an uncertain send.
@@ -387,23 +347,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Allow an operator to requeue or resolve a failed or uncertain submission.
@@ -429,23 +377,11 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Settle a send attempt without overwriting a newer state or delivery event.
@@ -488,22 +424,10 @@ RETURNING id, topic, name, reply_email, message, state, attempt, retry_count, du
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::ContactSubmission {
-                id: row.get("id"),
-                topic: row.get("topic"),
-                name: row.get("name"),
-                reply_email: row.get("reply_email"),
-                message: row.get("message"),
-                state: row.get("state"),
-                attempt: row.get("attempt"),
-                retry_count: row.get("retry_count"),
-                due_at: row.get("due_at"),
-                failure: row.get("failure"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::ContactSubmission::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

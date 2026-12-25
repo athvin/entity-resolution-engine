@@ -11,13 +11,18 @@ import {
   Section,
 } from "./page-kit";
 import { ResolutionFigure } from "../scene/resolution-figure";
-import type { Solution } from "./solutions-content";
+import { ArticleBody } from "./article-body";
+import { INDUSTRY_BASE, type Solution } from "./solutions-content";
 
 /** Metadata for one role or industry page. */
 export function solutionMetadata(solution: Solution, base: string) {
   return pageMetadata({
     path: `${base}/${solution.slug}`,
-    title: solution.name,
+    title:
+      solution.seoTitle ??
+      (base === INDUSTRY_BASE
+        ? `Duplicate Records in ${solution.name}`
+        : `Deduplication for ${solution.name}`),
     description: solution.metaDescription,
   });
 }
@@ -66,6 +71,8 @@ export function SolutionPage({
         />
       </Section>
 
+      {solution.detail && <ArticleBody sections={solution.detail} />}
+
       <Section id="use-cases" title="Use cases">
         <CardGrid items={solution.useCases} />
       </Section>
@@ -81,9 +88,12 @@ export function SolutionPage({
         secondary={{ href: "/pricing", label: "See pricing" }}
       />
       <Related
-        links={siblings
-          .filter((s) => s.slug !== solution.slug)
-          .map((s) => ({ href: `${base}/${s.slug}`, label: s.name }))}
+        links={[
+          ...(solution.reading ?? []),
+          ...siblings
+            .filter((s) => s.slug !== solution.slug)
+            .map((s) => ({ href: `${base}/${s.slug}`, label: s.name })),
+        ]}
       />
     </Page>
   );

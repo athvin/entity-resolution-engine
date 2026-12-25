@@ -41,15 +41,15 @@ test.describe("connections", () => {
     await expect(s3.getByTestId("connection-health")).toContainText("AccessDenied");
     // The external ID is shown: the customer's trust policy has to name it.
     await expect(s3.getByTestId("connection-external-id")).not.toBeEmpty();
-    // ...and so is that trust policy (#1662): this deployment's account,
-    // narrowed to its own roles, with this connection's external ID.
+    // ...and so is that trust policy (#1848): this deployment's connector
+    // role, with this connection's external ID, and nothing else.
     const externalId = (await s3.getByTestId("connection-external-id").textContent()) ?? "";
     await s3.getByTestId("connection-trust").getByText("Trust policy for this role").click();
     const policy = s3.getByTestId("trust-policy-document");
-    await expect(policy).toContainText('"AWS": "arn:aws:iam::123456789012:root"');
     await expect(policy).toContainText(
-      '"aws:PrincipalArn": "arn:aws:iam::123456789012:role/er-dev-*"',
+      '"AWS": "arn:aws:iam::123456789012:role/er-dev-connector-pod"',
     );
+    await expect(policy).not.toContainText("PrincipalArn");
     await expect(policy).toContainText(`"sts:ExternalId": "${externalId}"`);
 
     // The operator's bucket, converged into a connection (#1606), says whose

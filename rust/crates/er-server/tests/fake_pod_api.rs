@@ -25,6 +25,8 @@ use er_k8s::{
 pub enum Script {
     /// Emit Running then Failed/OOMKilled, run nothing.
     OomKill,
+    /// Emit Running and hold the attempt until the test finishes it.
+    Hold,
 }
 
 pub struct FakePodApi {
@@ -36,19 +38,11 @@ pub struct FakePodApi {
     service_accounts: Mutex<BTreeMap<String, String>>,
     frames: tokio::sync::mpsc::UnboundedSender<WatchFrame>,
     /// task_instance_id → script override.
-    #[expect(
-        clippy::zero_sized_map_values,
-        reason = "Script is a one-variant enum today; the map is its shape as failure modes grow"
-    )]
     scripts: Mutex<BTreeMap<String, Script>>,
     counter: std::sync::atomic::AtomicU64,
 }
 
 impl FakePodApi {
-    #[expect(
-        clippy::zero_sized_map_values,
-        reason = "Script is a one-variant enum today; the map is its shape as failure modes grow"
-    )]
     pub fn new(
         control_url: String,
         scratch: std::path::PathBuf,
@@ -82,6 +76,41 @@ impl FakePodApi {
 
     pub fn unscript(&self, task_instance_id: &str) {
         self.scripts.lock().unwrap().remove(task_instance_id);
+    }
+
+    pub fn foreign_fingerprint(&self, job_name: &str) {
+        self.jobs
+            .lock()
+            .unwrap()
+            .get_mut(job_name)
+            .unwrap()
+            .annotations
+            .insert(
+                er_k8s::manifest::FINGERPRINT_ANNOTATION.into(),
+                "foreign".into(),
+            );
+    }
+
+    pub fn succeed(&self, job_name: &str) -> WatchFrame {
+        let job = self.jobs.lock().unwrap().get(job_name).cloned().unwrap();
+        let mut pod = Self::pod_base(&job, "fake-uid-0");
+        pod.phase = PodPhase::Succeeded;
+        pod.terminated_exit_code = Some(0);
+        let attempt = job
+            .annotations
+            .get(er_k8s::manifest::TASK_INSTANCE_ANNOTATION)
+            .unwrap();
+        pod.termination_message = Some(
+            serde_json::json!({
+                "v": 1,
+                "attempt": attempt,
+                "state": "succeeded",
+                "exit": 0,
+                "output": {"plan": "schema_reconciled"}
+            })
+            .to_string(),
+        );
+        WatchFrame::Pod(pod)
     }
 
     fn pod_base(job: &JobSnapshot, uid: &str) -> PodSnapshot {
@@ -171,6 +200,10 @@ impl PodApi for FakePodApi {
 
         Box::pin(async move {
             match script {
+                Some(Script::Hold) => {
+                    pod.phase = PodPhase::Running;
+                    let _ = frames.send(WatchFrame::Pod(pod));
+                }
                 Some(Script::OomKill) => {
                     pod.phase = PodPhase::Running;
                     let _ = frames.send(WatchFrame::Pod(pod.clone()));

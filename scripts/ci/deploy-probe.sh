@@ -39,11 +39,13 @@
 # acceptance loop never crossed a flip). A pod beside the app reaches the same
 # ClusterIPs the ingress does.
 #
-# TWO CONTAINERS, TWO CREDENTIALS. The init container `setup` is the only place
+# TWO CONTAINERS, SCOPED CREDENTIALS. The init container `setup` is the only place
 # the operator token is mounted: it ensures the canary org (`deploy-canary`), seeds
-# it through the tenant-public API, and mints a short-lived admin key into an
-# emptyDir. The `probe` container holds only that key, and revokes it at the
-# end. No ServiceAccount token is mounted in either.
+# it through the tenant-public API, and mints the probe key into an emptyDir.
+# The `probe` container holds only that key and, for the flip-back drill, an
+# absolute-expiry viewer session for the assistant. Admin keys revoke themselves;
+# `stop` revokes a viewer key through the current web pod's operator credential.
+# No ServiceAccount token is mounted in either.
 #
 # Inputs (env):
 #   CI_NAMESPACE     namespace to probe (default `ci`)
@@ -54,6 +56,12 @@
 #   BULK_ROWS        synthetic rows behind the slow export (default 100000;
 #                    seeded once per namespace, 0 disables the stream check)
 #   RUNS             on|off — back-to-back runs during the window (default on)
+#   ASSISTANT_STREAM on|off — arm a real assistant SSE response at each flip
+#   EXPECT_FLIPBACK  1 = require export, run and assistant across flip-back,
+#                    plus flip-restored, rather than accepting a forward-only proof
+#   PROBE_KEY_ROLE   admin|viewer — probe credential (default admin; prod viewer)
+#   WEB_URL/API_URL  public probe edges; setup always uses the internal API
+#   CUSTOMER_API_URL customer edge (default internal Service)
 #   CANARY_MODE      byo|auto — how the canary org is made (default byo, which
 #                    is dev `ci`: no ER_PROVISION_MODE there, so the org carries
 #                    a file-backed lake on the `er-efs` volume, and setup alone
@@ -91,9 +99,18 @@ env_out() {
 	[ -z "${GITHUB_ENV:-}" ] || printf '%s=%s\n' "$1" "$2" >>"$GITHUB_ENV"
 }
 
+publish_verdict() {
+	local rc="$1" value=1
+	[ "$rc" -ne 0 ] || value=0
+	aws cloudwatch put-metric-data --namespace ER/Deploy \
+		--metric-data "MetricName=CanaryFailures,Value=$value,Unit=Count" \
+		--region "${AWS_REGION:-us-east-2}"
+}
+
 job_name() { printf 'er-deploy-probe-%s' "$1"; }
 pod_of() {
-	kubectl -n "$NS" get pods -l "job-name=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+	kubectl -n "$NS" get pods -l "job-name=$1" --sort-by=.metadata.creationTimestamp \
+		-o jsonpath='{.items[-1:].metadata.name}' 2>/dev/null || true
 }
 
 probe_id() {
@@ -236,8 +253,6 @@ stop() {
 	[ -n "$id" ] || die "stop needs PROBE_ID (or DEPLOY_PROBE_ID from launch)"
 	local job pod
 	job="$(job_name "$id")"
-	pod="$(pod_of "$job")"
-	[ -n "$pod" ] || die "no pod for $job"
 
 	# The retire scales the old colour to 0, and its pod lives on for its
 	# grace period. Stop now and the probe drains the slow download at full
@@ -245,12 +260,18 @@ stop() {
 	# So wait for the pod to be gone, then a little longer.
 	[ -z "${RETIRED_COLOUR:-}" ] || settle "$RETIRED_COLOUR"
 
+	# The old name may have disappeared with the retired node (#1868). Resolve
+	# the current pod only after the wait; a missing observation fails closed.
+	pod="$(pod_of "$job")"
+	[ -n "$pod" ] || die "no pod for $job after the retirement wait; the observation window cannot be collected"
 	kubectl -n "$NS" exec "$pod" -c probe -- touch /work/stop || die "could not signal $pod"
 	printf 'deploy-probe: stop sent to %s; waiting for the drain\n' "$pod"
 
 	local waited=0 timeout="${STOP_TIMEOUT:-2400}" phase
 	while :; do
-		phase="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+		if ! phase="$(kubectl -n "$NS" get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)"; then
+			die "probe pod $pod disappeared during the drain; its verdict is unavailable"
+		fi
 		case "$phase" in Succeeded | Failed) break ;; esac
 		[ "$waited" -lt "$timeout" ] || die "probe still draining after ${timeout}s"
 		sleep 10
@@ -272,6 +293,9 @@ stop() {
 	# next deploy's own hook Jobs (er-db-bootstrap, the schema migration) were
 	# refused (#1821). A probe with no verdict is kept for diagnosis instead.
 	kubectl -n "$NS" delete job "$job" --ignore-not-found --wait=false >/dev/null || true
+	if ! revoke_readonly_key "$file"; then
+		printf '::warning::the read-only probe key could not be revoked; the verdict will fail\n' >&2
+	fi
 
 	# Which known gaps may excuse a failure: those whose ticket is still OPEN.
 	# A lookup that fails excuses nothing.
@@ -295,7 +319,39 @@ stop() {
 		printf 'deploy-probe: marks not made: %s\n' "$DEPLOY_PROBE_MARKS_MISSED" >&2
 		[ "$rc" -ne 0 ] || rc=2
 	fi
+	if [ "${DEPLOY_ENV:-}" = prod ]; then
+		if ! publish_verdict "$rc"; then
+			summary "" "**Alarm publication failed:** the verdict could not be written to ER/Deploy CanaryFailures."
+			[ "$rc" -ne 0 ] || rc=1
+		fi
+	fi
 	return "$rc"
+}
+
+revoke_readonly_key() {
+	local file="$1" key_id org role colour
+	read -r key_id org role < <(node -e '
+		const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+		console.log(`${v.keyId ?? ""} ${v.org ?? ""} ${v.keyRole ?? "admin"}`);' "$file")
+	[ "$role" = viewer ] || return 0
+	[ -n "$key_id" ] && [ -n "$org" ] || return 1
+	colour="$(kubectl -n "$NS" get svc er-web -o jsonpath='{.spec.selector.er\.dupezero\.com/color}' 2>/dev/null || true)"
+	[ -n "$colour" ] || return 1
+	kubectl -n "$NS" exec "deploy/web-api-$colour" -c er-web -- node -e '
+		const [org, keyId] = process.argv.slice(1);
+		fetch(`http://localhost:8000/v1/orgs/${org}/api-keys/${keyId}`, {
+			method: "DELETE",
+			headers: { Authorization: `Bearer ${process.env.ERSERVER_OPERATOR_TOKEN}` },
+		}).then((r) => {
+			console.log(`read-only probe key revocation: ${r.status}`);
+			process.exit(r.ok ? 0 : 1);
+		}).catch((error) => { console.error(error); process.exit(1); });' "$org" "$key_id" || return 1
+	node -e '
+		const fs = require("fs");
+		const file = process.argv[1];
+		const verdict = JSON.parse(fs.readFileSync(file, "utf8"));
+		verdict.keyRevoked = true;
+		fs.writeFileSync(file, JSON.stringify(verdict, null, 2));' "$file"
 }
 
 # Wait until the retired colour has no pods, then SETTLE_SECONDS more. Bounded:
@@ -334,6 +390,27 @@ mark() {
 	local pod line
 	pod="$(pod_of "$(job_name "$id")")"
 	[ -n "$pod" ] || die "no probe pod for $id"
+	if [ "${ASSISTANT_STREAM:-off}" = on ]; then
+		case "$name" in
+		flip | flip-back | flip-restored)
+			# Arm first, then wait for the open SSE response before recording the
+			# selector's flip mark. The response therefore predates the flip.
+			local arm_index waited=0
+			# shellcheck disable=SC2016 # node, not the shell, expands this
+			arm_index="$(kubectl -n "$NS" exec "$pod" -c probe -- node -e '
+				const fs = require("fs");
+				const file = "/work/marks";
+				const count = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).length : 0;
+				fs.appendFileSync(file, `${new Date().toISOString()} assistant-arm\n`);
+				process.stdout.write(String(count + 1));')" || die "could not arm the assistant for $name"
+			while ! kubectl -n "$NS" exec "$pod" -c probe -- test -f "/work/assistant-ready-$arm_index" >/dev/null 2>&1; do
+				[ "$waited" -lt "${ASSISTANT_OPEN_TIMEOUT:-45}" ] || die "assistant did not open for $name"
+				sleep 1
+				waited=$((waited + 1))
+			done
+			;;
+		esac
+	fi
 	# Stamped by the POD's clock, to the millisecond: the clock every failure's
 	# time comes from, so a failure a second either side of the mark lands in
 	# the right phase whatever the runner's clock says.
@@ -400,6 +477,10 @@ spec:
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
+      # This Job is the measurement window. Karpenter consolidation removed it
+      # before the forced events (#2102); its bounded lifetime releases the node.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app.kubernetes.io/name: er-deploy-probe
     spec:
@@ -436,6 +517,8 @@ ${efs_volume}
             - { name: FIXTURE_DIR, value: "/probe" }
             - { name: WORK_DIR, value: "/work" }
             - { name: CANARY_MODE, value: "$mode" }
+            - { name: PROBE_KEY_ROLE, value: "${PROBE_KEY_ROLE:-admin}" }
+            - { name: ASSISTANT_STREAM, value: "${ASSISTANT_STREAM:-off}" }
             - { name: CANARY_BYO_ROOT, value: "/srv/er" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
@@ -454,13 +537,17 @@ ${efs_mount}
           image: $image
           command: ["node", "/probe/deploy-probe.mjs", "run"]
           env:
-            - { name: WEB_URL, value: "http://er-web:3000" }
-            - { name: API_URL, value: "http://er-api:8000" }
+            - { name: WEB_URL, value: "${WEB_URL:-http://er-web:3000}" }
+            - { name: API_URL, value: "${API_URL:-http://er-api:8000}" }
+            - { name: INTERNAL_API_URL, value: "http://er-api:8000" }
+            - { name: CUSTOMER_API_URL, value: "${CUSTOMER_API_URL:-http://er-customer-api:8001}" }
             - { name: WORK_DIR, value: "/work" }
             - { name: CHECK_CUSTOMER_API, value: "${CHECK_CUSTOMER_API:-0}" }
             - { name: MAX_SECONDS, value: "${MAX_SECONDS:-5400}" }
             - { name: STREAM_SECONDS, value: "${STREAM_SECONDS:-1200}" }
             - { name: RUNS, value: "${RUNS:-on}" }
+            - { name: ASSISTANT_STREAM, value: "${ASSISTANT_STREAM:-off}" }
+            - { name: EXPECT_FLIPBACK, value: "${EXPECT_FLIPBACK:-0}" }
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: "1", memory: 256Mi }

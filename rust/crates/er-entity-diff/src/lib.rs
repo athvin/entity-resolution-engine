@@ -13,8 +13,14 @@ mod reconcile;
 mod revision;
 
 pub use lake::{attach_lake, read_lake_columns};
-pub use migrate::{MigrationPlan, Planned, plan_migration, plan_postgres_migration};
-pub use postgres::{read_postgres_columns, read_postgres_schema};
+pub use migrate::{
+    MigrationPlan, Mutation, MutationKind, MutationPhase, Planned, plan_migration,
+    plan_postgres_migration,
+};
+pub use postgres::{
+    LivePostgresIndex, normalize_postgres_index_definition, read_postgres_columns,
+    read_postgres_schema,
+};
 pub use reconcile::{
     ReconcileError, Reconciled, lake_relations, ledger_kind, reconcile_lake, reconcile_postgres,
 };
@@ -53,6 +59,11 @@ pub struct LivePostgres {
     pub columns: std::collections::BTreeMap<String, Vec<LiveColumn>>,
     /// Companions whose required `er_history` trigger exists and is enabled.
     pub history_triggers: std::collections::BTreeSet<String>,
+    /// Secondary and constraint-backed indexes by index name.
+    pub indexes: std::collections::BTreeMap<String, LivePostgresIndex>,
+    /// Single-column CHECK and FOREIGN KEY constraints as
+    /// `(relation, column, contype)`, matching the baseline's parity rule.
+    pub constraints: std::collections::BTreeSet<(String, String, String)>,
 }
 
 /// How severe a difference is.
@@ -720,6 +731,8 @@ mod tests {
             } else {
                 std::collections::BTreeSet::default()
             },
+            indexes: std::collections::BTreeMap::new(),
+            constraints: std::collections::BTreeSet::new(),
         }
     }
 

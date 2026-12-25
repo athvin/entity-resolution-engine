@@ -103,6 +103,25 @@ impl Schedule {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            kind: row.try_get("kind")?,
+            params: row.try_get("params")?,
+            cron: row.try_get("cron")?,
+            enabled: row.try_get("enabled")?,
+            source: row.try_get("source")?,
+            last_enqueued_at: row.try_get("last_enqueued_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -283,22 +302,11 @@ ORDER BY created_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every enabled schedule belonging to an active org, for the dispatcher's scheduler tick. Suspended orgs are excluded so a suspended tenant does not accumulate scheduled runs.
@@ -333,22 +341,11 @@ ORDER BY s.id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// An org's schedules, oldest first.
@@ -383,34 +380,25 @@ ORDER BY created_at
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Schedule {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                cron: row.get("cron"),
-                enabled: row.get("enabled"),
-                source: row.get("source"),
-                last_enqueued_at: row.get("last_enqueued_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Schedule::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
 pub mod update {
     //! @generated query functions for this entity + operation.
-    /// Record that the scheduler tick enqueued this schedule's job. Observability only — the firing itself is made exactly-once by the job's idempotency key, not by this column.
+    /// Record the logical firing minute, including when a crash replay finds its idempotent job already present. The next tick resumes after this minute; the job key still makes each firing unique across replicas.
     pub async fn mark_enqueued(
         client: &impl ::tokio_postgres::GenericClient,
+        fired_at: ::chrono::DateTime<::chrono::Utc>,
         schedule_id: &str,
     ) -> ::std::result::Result<u64, ::tokio_postgres::Error> {
-        const SQL: &str = "UPDATE public.schedules SET last_enqueued_at = now(), updated_at = now()
-WHERE id = $1
+        const SQL: &str = "UPDATE public.schedules
+SET last_enqueued_at = GREATEST(last_enqueued_at, $1), updated_at = now()
+WHERE id = $2
 ";
         let __span = ::er_span::sql_span(
             ::er_span::Store::Control,
@@ -420,7 +408,8 @@ WHERE id = $1
             "schedules",
             SQL,
         );
-        let __result = ::er_span::instrument(&__span, client.execute(SQL, &[&schedule_id])).await;
+        let __result =
+            ::er_span::instrument(&__span, client.execute(SQL, &[&fired_at, &schedule_id])).await;
         let __entered = __span.enter();
         let __n = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, __n);

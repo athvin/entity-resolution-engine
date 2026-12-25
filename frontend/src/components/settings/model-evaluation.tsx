@@ -29,7 +29,7 @@ function Metric({ label, value }: { label: string; value: number | null }) {
   const { text, title } = ratio(value);
   return (
     <div className="flex flex-col gap-0.5" data-testid={`eval-${label.toLowerCase()}`}>
-      <span className="text-muted-foreground text-xs tracking-wide uppercase">{label}</span>
+      <span className="text-muted-foreground text-xs">{label}</span>
       <span className="font-mono text-xl tabular-nums" title={title}>
         {text}
       </span>
@@ -150,7 +150,7 @@ export function ModelEvaluation({
   return (
     <Card data-testid="model-evaluation">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+        <CardTitle className="text-sm font-semibold">
           {name} v{version} — measured accuracy
         </CardTitle>
         <CardDescription>
@@ -203,9 +203,7 @@ export function ModelEvaluation({
 
             {Object.keys(data.by_origin).length > 1 && (
               <div className="flex flex-col gap-1" data-testid="eval-by-origin">
-                <span className="text-muted-foreground text-xs tracking-wide uppercase">
-                  By label source
-                </span>
+                <span className="text-muted-foreground text-xs">By label source</span>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-muted-foreground text-xs">

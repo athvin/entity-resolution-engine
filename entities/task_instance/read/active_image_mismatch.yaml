@@ -1,0 +1,11 @@
+kind: statement
+operation: read
+description: "One live task instance whose immutable image differs from the release about to run destructive schema contract fixups."
+params:
+  - { name: expected_image, type: varchar }
+returns:
+  - { name: id, type: varchar, nullable: false }
+  - { name: image_digest, type: varchar }
+
+scope: internal
+scope_reason: "Internal post-retire migration guard; deploy authorization and the immutable candidate image establish the build identity."

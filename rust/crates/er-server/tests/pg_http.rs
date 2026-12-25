@@ -251,7 +251,7 @@ async fn job_lifecycle_over_postgres_http() {
         .unwrap();
     assert_eq!(json_body(resp).await["state"], "canceled");
 
-    // resume the canceled job -> back to queued
+    // Resume enqueues a fresh planning job and leaves the canceled graph intact.
     let resp = app
         .clone()
         .oneshot(op_request(
@@ -262,24 +262,29 @@ async fn job_lifecycle_over_postgres_http() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(json_body(resp).await["state"], "queued");
-    let resp = app
-        .clone()
-        .oneshot(op_request(
-            "GET",
-            &format!("/v1/orgs/acme/datasets/default/jobs/{job_id}"),
-            Body::empty(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(json_body(resp).await["state"], "queued");
+    let resumed = json_body(resp).await;
+    assert_eq!(resumed["state"], "queued");
+    let resumed_id = resumed["job_id"].as_str().unwrap();
+    assert_ne!(resumed_id, job_id);
+    for (id, state) in [(job_id.as_str(), "canceled"), (resumed_id, "queued")] {
+        let resp = app
+            .clone()
+            .oneshot(op_request(
+                "GET",
+                &format!("/v1/orgs/acme/datasets/default/jobs/{id}"),
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(json_body(resp).await["state"], state);
+    }
 
     // resuming a queued (non-failed/canceled) job is a 409
     let resp = app
         .clone()
         .oneshot(op_request(
             "POST",
-            &format!("/v1/orgs/acme/datasets/default/jobs/{job_id}/resume"),
+            &format!("/v1/orgs/acme/datasets/default/jobs/{resumed_id}/resume"),
             Body::empty(),
         ))
         .await

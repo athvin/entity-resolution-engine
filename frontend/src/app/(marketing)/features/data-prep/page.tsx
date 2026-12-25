@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import {
   Bullets,
   CardGrid,
@@ -16,9 +18,9 @@ export const dynamic = "force-static";
 
 export const metadata = pageMetadata({
   path: "/features/data-prep",
-  title: "Data prep",
+  title: "Data Cleansing and Profiling for CRM Records",
   description:
-    "Every delivery is profiled as it lands. See how full each column is, how varied, and which values stand in for nothing, then try cleanup rules on the real values and watch each one's effect before you publish it.",
+    "Profile every column as it lands, spot values that mean nothing, and try cleanup rules on real values before you publish them. Cleaner data, fewer missed duplicates.",
 });
 
 export default function DataPrepPage() {
@@ -132,6 +134,16 @@ export default function DataPrepPage() {
           you.
         </Note>
       </Section>
+
+      <div className="page-salesforce">
+        <Note title="Working in Salesforce?">
+          Cleaner values reveal duplicates that exact matching misses. See how{" "}
+          <Link href="/solutions/roles/salesforce-admins" className="article-link">
+            Salesforce data cleansing
+          </Link>{" "}
+          fits into finding and merging them.
+        </Note>
+      </div>
 
       <CtaBand
         title="Bring a messy file."

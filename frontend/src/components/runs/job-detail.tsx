@@ -65,7 +65,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
 
   if (job.isPending || !job.data) {
     return (
-      <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4">
         <Skeleton className="h-8 w-56" />
         <Skeleton className="h-48 w-full" />
       </div>
@@ -89,7 +89,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="job-detail"
     >
       <div>
@@ -222,9 +222,7 @@ export function JobDetail({ org, jobId }: { org: string; jobId: string }) {
       {data.error_class && (
         <Card data-testid="job-error">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Failure
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">Failure</CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-2 text-sm lg:p-6 lg:pt-2">
             <p className="font-medium">{data.error_class}</p>

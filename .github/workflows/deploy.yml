@@ -84,6 +84,12 @@ on:
       sha:
         description: Commit sha to deploy (must already be built in ECR)
         required: true
+      automation_sha:
+        description: >-
+          Optional commit whose deploy automation to use, defaulting to sha.
+          Use current automation when an older release's own workflow is incompatible.
+        required: false
+        default: ""
       api_break_ok:
         description: >-
           Prod only. A reason to release a public-contract BREAK anyway — a
@@ -95,6 +101,14 @@ on:
         type: choice
         options: [prod]
         default: prod
+      exercise_disruptions:
+        description: Exercise a forced ExternalSecret rotation and one-pod node drain with the probe
+        type: boolean
+        default: false
+      exercise_flipback:
+        description: Prove old → candidate → old → candidate with export, run and assistant streams before retirement
+        type: boolean
+        default: false
 
 concurrency:
   # A merge landing while a deploy is in flight waits its turn.
@@ -142,6 +156,7 @@ jobs:
       # The cost roll-up CronJob (#667); its IAM exists only for dev's `ci`.
       COST_ROLL: "true"
       CHECK_CUSTOMER_API: "1"
+      WEB_REPLICAS: "1"
       AWS_REGION: us-east-2
       # The commit being deployed. `workflow_run` does not check out anything
       # by default and `github.sha` here is the DEFAULT BRANCH tip, not the
@@ -161,7 +176,7 @@ jobs:
         run: echo "deploying $DEPLOY_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.DEPLOY_SHA }}
+          ref: ${{ github.event.inputs.automation_sha || env.DEPLOY_SHA }}
           # Full history, because the staleness guard in "Resolve image
           # digests" runs `git diff <the sha the reused image was built
           # from>..<DEPLOY_SHA>`. The default depth of 1 clones a single
@@ -299,6 +314,7 @@ jobs:
         # failure in the phase it happened in.
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
           LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
@@ -313,6 +329,11 @@ jobs:
         run: |
           bash scripts/ci/deploy-probe.sh mark deploy-inactive
           bash scripts/ci/deploy-inactive-colour.sh
+
+      - name: Report the read-only control-plane mutation manifest
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+        run: bash scripts/ci/deploy-migration-plan.sh
 
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
@@ -346,6 +367,7 @@ jobs:
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
@@ -359,6 +381,11 @@ jobs:
           bash scripts/ci/deploy-probe.sh mark cutover
           bash scripts/ci/deploy-cutover.sh
 
+      - name: Run tenant migrations with the active dispatcher
+        # Also covers first install. On upgrades this is after the selector and
+        # dispatcher have moved; on a failed cutover the step is skipped.
+        run: bash scripts/ci/deploy-tenant-sweep.sh
+
       - name: Retire the old colour
         # Phase 3, and the one step deliberately NOT --atomic-coupled to the
         # cutover. Why that is the harmless direction, and why the Deployment
@@ -371,6 +398,15 @@ jobs:
         run: |
           bash scripts/ci/deploy-probe.sh mark retire
           bash scripts/ci/deploy-retire-colour.sh
+
+      - name: Schema contract gate self-test
+        run: bash scripts/ci/deploy-schema-contract-test.sh
+
+      - name: Apply the post-retire schema contract
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+          EXPECTED_IMAGE: ${{ steps.digests.outputs.er_api }}
+        run: bash scripts/ci/deploy-schema-contract.sh
 
       - name: Deploy probe verdict
         # #1578. Waits for the retired colour's pod to be gone, plus a short
@@ -402,18 +438,32 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    # Leave time for a full Helm wait and atomic rollback, plus deployment steps.
-    timeout-minutes: 90
+    # Leave time for Helm plus forced drains, which may each wait for a
+    # 20-minute throttled export. Ordinary deploys retain their own step bounds.
+    timeout-minutes: 180
     permissions:
       contents: read
       id-token: write # OIDC exchange for er-ci-deploy-prod
+      issues: read # the canary verdict excuses only open known-gap tickets
     env:
       CI_NAMESPACE: app
       CLUSTER: er-prod
       AWS_REGION: us-east-2
       DEPLOY_ENV: prod
+      WEB_REPLICAS: "2"
       PUBLIC_HEALTH_URL: https://dupezero.com/api/healthz
       PUBLIC_CUSTOMER_PROBE_URL: https://api.dupezero.com/v1/orgs/deploy-probe/usage
+      DEPLOY_PROBE_SOFT: "1"
+      CANARY_MODE: "auto"
+      PROBE_KEY_ROLE: ${{ inputs.exercise_flipback && 'admin' || 'viewer' }}
+      RUNS: ${{ inputs.exercise_flipback && 'on' || 'off' }}
+      ASSISTANT_STREAM: ${{ inputs.exercise_flipback && 'on' || 'off' }}
+      EXPECT_FLIPBACK: ${{ inputs.exercise_flipback && '1' || '0' }}
+      MAX_SECONDS: ${{ (inputs.exercise_disruptions || inputs.exercise_flipback) && '10800' || '5400' }}
+      CHECK_CUSTOMER_API: "1"
+      WEB_URL: "https://dupezero.com"
+      API_URL: "https://api.dupezero.com"
+      CUSTOMER_API_URL: "https://api.dupezero.com"
       # See deploy-dev's env block: the commit being deployed, never the
       # default-branch tip.
       DEPLOY_SHA: ${{ github.event.inputs.sha || github.event.workflow_run.head_sha }}
@@ -428,7 +478,7 @@ jobs:
         run: echo "deploying $DEPLOY_SHA"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.DEPLOY_SHA }}
+          ref: ${{ github.event.inputs.automation_sha || env.DEPLOY_SHA }}
           # Full history for the staleness guard — same reason as dev.
           fetch-depth: 0
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -438,6 +488,7 @@ jobs:
           # subject is pinned to `ref:refs/heads/main`; a `workflow_run` run
           # executes in the default-branch context, so the claim matches.
           role-to-assume: arn:aws:iam::797781631727:role/er-ci-deploy-prod
+          role-duration-seconds: 10800
           aws-region: us-east-2
       - name: Resolve image digests
         id: digests
@@ -464,6 +515,12 @@ jobs:
         run: python3 -m pip install --quiet 'pyyaml==6.0.2'
       - name: kubeconfig
         run: aws eks update-kubeconfig --name "$CLUSTER" --region "$AWS_REGION"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Start the deploy probe
+        id: probe
+        run: bash scripts/ci/deploy-probe.sh launch
       - name: Discover the prod file system, access point, secrets and target group
         # DISCOVER, never create — envs/prod owns all four objects; the
         # rationale and the failure modes are in the script.
@@ -494,9 +551,15 @@ jobs:
         id: colour
         run: bash scripts/ci/deploy-read-colour.sh
 
+      - name: Wait for the deploy probe
+        env:
+          SETUP_TIMEOUT: "3600"
+        run: bash scripts/ci/deploy-probe.sh wait
+
       - name: Deploy the inactive colour
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           FIRST: ${{ steps.colour.outputs.first }}
           LIVE_MANIFEST: ${{ steps.colour.outputs.live_manifest }}
@@ -511,7 +574,14 @@ jobs:
           BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
-        run: bash scripts/ci/deploy-inactive-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark deploy-inactive
+          bash scripts/ci/deploy-inactive-colour.sh
+
+      - name: Report the read-only control-plane mutation manifest
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+        run: bash scripts/ci/deploy-migration-plan.sh
 
       - name: Say why the deploy failed
         # A failed helm hook's job outlives the rollback until the next deploy
@@ -527,12 +597,15 @@ jobs:
           LIVE: ${{ steps.colour.outputs.live }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
           TARGET: ${{ steps.colour.outputs.target }}
-        run: bash scripts/ci/deploy-smoke-preview.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark smoke
+          bash scripts/ci/deploy-smoke-preview.sh
 
       - name: Cut over
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
           TARGET: ${{ steps.colour.outputs.target }}
           NEW_API: ${{ steps.digests.outputs.er_api }}
           NEW_WEB: ${{ steps.digests.outputs.er_web }}
@@ -545,13 +618,90 @@ jobs:
           BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
           LIVE_CUSTOMER: ${{ steps.colour.outputs.live_customer }}
           LIVE_BROWSER: ${{ steps.colour.outputs.live_browser }}
-        run: bash scripts/ci/deploy-cutover.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark cutover
+          bash scripts/ci/deploy-cutover.sh
+
+      - name: Exercise a production flip-back
+        # Before retirement and destructive schema cleanup: return to the old
+        # release, verify it, then restore this release for the normal finish.
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_flipback
+        env:
+          LIVE: ${{ steps.colour.outputs.live }}
+          TARGET: ${{ steps.colour.outputs.target }}
+          LIVE_API: ${{ steps.colour.outputs.live_api }}
+          LIVE_WEB: ${{ steps.colour.outputs.live_web }}
+          LIVE_WORKSPACE_ASSETS: ${{ steps.colour.outputs.live_workspace_assets }}
+          NEW_API: ${{ steps.digests.outputs.er_api }}
+          NEW_WEB: ${{ steps.digests.outputs.er_web }}
+          NEW_WORKSPACE_ASSETS: ${{ steps.digests.outputs.er_workspace_assets }}
+          TARGET_GROUP_ARN: ${{ steps.env.outputs.tg }}
+          CUSTOMER_TARGET_GROUP_ARN: ${{ steps.env.outputs.customer_tg }}
+          BROWSER_TARGET_GROUP_ARN: ${{ steps.env.outputs.browser_tg }}
+          FS: ${{ steps.env.outputs.fs }}
+          AP: ${{ steps.env.outputs.ap }}
+          BROWSER_AP: ${{ steps.env.outputs.browser_ap }}
+          LIVE_CUSTOMER: "true"
+          LIVE_BROWSER: "true"
+          FLIPBACK_EVIDENCE: ${{ runner.temp }}/deploy-flipback-evidence.json
+        run: python3 scripts/ci/deploy-flipback.py
+
+      - name: Retain the flip-back evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.exercise_flipback
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-flipback-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy-flipback-evidence.json
+          if-no-files-found: ignore
+
+      - name: Run tenant migrations with the active dispatcher
+        # Also covers first install. On upgrades this is after the selector and
+        # dispatcher have moved; on a failed cutover the step is skipped.
+        run: bash scripts/ci/deploy-tenant-sweep.sh
 
       - name: Retire the old colour
+        id: retire
         if: steps.colour.outputs.first != 'true'
         env:
           LIVE: ${{ steps.colour.outputs.live }}
-        run: bash scripts/ci/deploy-retire-colour.sh
+        run: |
+          bash scripts/ci/deploy-probe.sh mark retire
+          bash scripts/ci/deploy-retire-colour.sh
+
+      - name: Schema contract gate self-test
+        run: bash scripts/ci/deploy-schema-contract-test.sh
+
+      - name: Apply the post-retire schema contract
+        env:
+          TARGET: ${{ steps.colour.outputs.target }}
+          EXPECTED_IMAGE: ${{ steps.digests.outputs.er_api }}
+        run: bash scripts/ci/deploy-schema-contract.sh
+
+      - name: Exercise a forced ExternalSecret rotation
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        env:
+          DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+          DISRUPTION_TIMEOUT_SECONDS: "3600"
+        run: |
+          bash scripts/ci/deploy-probe.sh mark secret-rotation
+          python3 scripts/ci/deploy-disruption.py secret
+
+      - name: Exercise an EKS node drain
+        if: github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        env:
+          DISRUPTION_EVIDENCE: ${{ runner.temp }}/deploy-disruption-evidence.json
+          DISRUPTION_TIMEOUT_SECONDS: "3600"
+        run: |
+          bash scripts/ci/deploy-probe.sh mark node-drain
+          python3 scripts/ci/deploy-disruption.py drain
+
+      - name: Retain the disruption evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.exercise_disruptions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deploy-disruption-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deploy-disruption-evidence.json
+          if-no-files-found: ignore
 
       # Only after the release is serving: the deployed pointer must name what
       # production runs, never what it was about to run.
@@ -560,3 +710,11 @@ jobs:
           API_CONTRACT_BUCKET: er-prod-api-contract-797781631727
           CANDIDATE: frontend/src/lib/api/openapi.public.json
         run: bash scripts/ci/api-launch-gate.sh publish
+
+      - name: Deploy probe verdict
+        if: always() && steps.probe.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETIRED_COLOUR: ${{ steps.retire.outcome == 'success' && steps.colour.outputs.live || '' }}
+          STOP_TIMEOUT: "900"
+        run: bash scripts/ci/deploy-probe.sh stop

@@ -28,5 +28,11 @@
     "url": "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz",
     "sha256": "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
     "member": "cargo-deny-0.20.2-x86_64-unknown-linux-musl/cargo-deny"
+  },
+  "cargo-machete": {
+    "version": "0.10.1",
+    "url": "https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/cargo-machete-v0.10.1-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5",
+    "member": "cargo-machete-v0.10.1-x86_64-unknown-linux-musl/cargo-machete"
   }
 }

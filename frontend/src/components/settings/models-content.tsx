@@ -68,9 +68,7 @@ export function ModelsContent({ org }: { org: string }) {
     <div className="flex w-full flex-col gap-4 lg:gap-6" data-testid="models-page">
       <Card data-testid="models-active">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Scoring now
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Scoring now</CardTitle>
           <CardDescription>
             One active version per name. Which of them a run actually scores with comes from the
             published config&apos;s <span className="font-mono text-xs">models:</span> list.
@@ -102,9 +100,7 @@ export function ModelsContent({ org }: { org: string }) {
 
       <Card data-testid="models-table">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Versions
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Versions</CardTitle>
           <CardDescription>
             Versions are immutable and monotonic within a name. An upload lands as a draft —
             activating is a separate, explicit step, so authoring a model never re-clusters your
@@ -119,7 +115,7 @@ export function ModelsContent({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[40rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-1.5 font-medium">Name</th>
                   <th className="py-1.5 pr-4 font-medium">Version</th>
                   <th className="py-1.5 pr-4 font-medium">State</th>
@@ -207,7 +203,7 @@ export function ModelsContent({ org }: { org: string }) {
       {selected !== null && (
         <Card data-testid="model-weights">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+            <CardTitle className="text-sm font-semibold">
               {selected.name} v{selected.version} — field weights
             </CardTitle>
             <CardDescription>
@@ -240,7 +236,7 @@ export function ModelsContent({ org }: { org: string }) {
                 </p>
                 <table className="w-full min-w-[40rem] text-sm">
                   <thead>
-                    <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                    <tr className="text-muted-foreground border-b text-left text-xs">
                       <th className="px-4 py-1.5 font-medium">Field</th>
                       <th className="py-1.5 pr-4 font-medium">Level</th>
                       <th className="py-1.5 pr-4 font-medium">m</th>
@@ -282,9 +278,7 @@ export function ModelsContent({ org }: { org: string }) {
       {isAdmin && (
         <Card data-testid="models-new">
           <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              New version
-            </CardTitle>
+            <CardTitle className="text-sm font-semibold">New version</CardTitle>
             <CardDescription>
               Compile one from the rules you already wrote, or upload a trained settings document.
               Either way it lands as a draft.

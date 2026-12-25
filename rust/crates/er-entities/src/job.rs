@@ -42,7 +42,7 @@ pub struct Job {
     pub resource_class: Option<String>,
     /// Propagated trace context.
     pub trace_context: Option<String>,
-    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4).
+    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4).
     pub structural_fingerprint: Option<String>,
     /// sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged.
     pub policy_hash: Option<String>,
@@ -102,7 +102,7 @@ pub struct JobWire {
     pub resource_class: Option<String>,
     /// Propagated trace context.
     pub trace_context: Option<String>,
-    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4).
+    /// sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4).
     pub structural_fingerprint: Option<String>,
     /// sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged.
     pub policy_hash: Option<String>,
@@ -199,6 +199,41 @@ impl Job {
             "finished_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            kind: row.try_get("kind")?,
+            params: row.try_get("params")?,
+            state: row.try_get("state")?,
+            priority: row.try_get("priority")?,
+            idempotency_key: row.try_get("idempotency_key")?,
+            run_id: row.try_get("run_id")?,
+            attempt: row.try_get("attempt")?,
+            max_attempts: row.try_get("max_attempts")?,
+            error_class: row.try_get("error_class")?,
+            error_detail: row.try_get("error_detail")?,
+            not_before: row.try_get("not_before")?,
+            created_by: row.try_get("created_by")?,
+            schedule_id: row.try_get("schedule_id")?,
+            resource_class: row.try_get("resource_class")?,
+            trace_context: row.try_get("trace_context")?,
+            structural_fingerprint: row.try_get("structural_fingerprint")?,
+            policy_hash: row.try_get("policy_hash")?,
+            image_digest: row.try_get("image_digest")?,
+            clear_number: row.try_get("clear_number")?,
+            owner_epoch: row.try_get("owner_epoch")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            started_at: row.try_get("started_at")?,
+            finished_at: row.try_get("finished_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -280,38 +315,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Queue a job that may not be claimed before `delay_seconds` from now (`not_before`, which the claim honours): the purge jobs' grace period (#544). Otherwise the same idempotent upsert as `enqueue`.
@@ -393,38 +401,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Queue a job on behalf of a schedule: same idempotent upsert as enqueue, but it records the originating schedule_id and a 'scheduler' principal so a scheduled run is attributable to the rule that caused it. `trace_context` is the scheduler tick's own traceparent — there is no click behind a scheduled run, so the trace roots at the tick.
@@ -506,43 +487,57 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
 pub mod read {
     //! @generated query functions for this entity + operation.
+    /// One executing job whose immutable image differs from the release about to run destructive schema contract fixups. Never-started queued rows are excluded; their live tasks are guarded separately.
+    #[derive(Debug, Clone, PartialEq, ::serde::Serialize)]
+    pub struct ActiveImageMismatchRow {
+        pub id: String,
+        pub image_digest: Option<String>,
+    }
+
+    pub async fn active_image_mismatch(
+        client: &impl ::tokio_postgres::GenericClient,
+        expected_image: &str,
+    ) -> ::std::result::Result<Vec<ActiveImageMismatchRow>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT id, image_digest
+FROM public.jobs
+WHERE state IN ('dispatching', 'running', 'canceling')
+  AND image_digest IS DISTINCT FROM $1
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "active_image_mismatch",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(&__span, client.query(SQL, &[&expected_image])).await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| {
+                Ok(ActiveImageMismatchRow {
+                    id: row.try_get("id")?,
+                    image_digest: row.try_get("image_digest")?,
+                })
+            })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
     /// One job by id, scoped to its org (the job detail view).
     pub async fn by_id(
         client: &impl ::tokio_postgres::GenericClient,
@@ -592,38 +587,11 @@ WHERE org_id = $1 AND id = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The job a given idempotency key already created (enqueue's dedup fallback).
@@ -676,38 +644,11 @@ WHERE org_id = $1 AND idempotency_key = $2
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// An org's ingest runs that are queued or running, with the params that pin each one's delivery: the deliveries accepted but not yet landed, which count against the record allowance alongside what the lake already holds (#1687).
@@ -748,6 +689,74 @@ ORDER BY id
                     params: row.try_get("params")?,
                 })
             })
+            .collect();
+        ::er_span::check(&__span, decoded)
+    }
+
+    /// The newest job in a repeatable idempotency family, so an active generation can be reused and a terminal generation can be succeeded without replaying it.
+    pub async fn latest_for_idempotency_family(
+        client: &impl ::tokio_postgres::GenericClient,
+        org_id: &str,
+        dataset_id: Option<&str>,
+        kind: &str,
+        idempotency_family: &str,
+    ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
+        const SQL: &str = "SELECT
+  id,
+  org_id,
+  dataset_id,
+  kind,
+  params,
+  state,
+  priority,
+  idempotency_key,
+  run_id,
+  attempt,
+  max_attempts,
+  error_class,
+  error_detail,
+  not_before,
+  created_by,
+  schedule_id,
+  resource_class,
+  trace_context,
+  structural_fingerprint,
+  policy_hash,
+  image_digest,
+  clear_number,
+  owner_epoch,
+  created_at,
+  updated_at,
+  started_at,
+  finished_at
+FROM public.jobs
+WHERE org_id = $1
+  AND dataset_id IS NOT DISTINCT FROM $2
+  AND kind = $3
+  AND (idempotency_key = $4
+       OR starts_with(idempotency_key, $4 || ':after:'))
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+";
+        let __span = ::er_span::sql_span(
+            ::er_span::Store::Control,
+            "job",
+            "read",
+            "latest_for_idempotency_family",
+            "jobs",
+            SQL,
+        );
+        let __result = ::er_span::instrument(
+            &__span,
+            client.query(SQL, &[&org_id, &dataset_id, &kind, &idempotency_family]),
+        )
+        .await;
+        let __entered = __span.enter();
+        let rows = ::er_span::check(&__span, __result)?;
+        ::er_span::rows(&__span, rows.len() as u64);
+        let decoded = rows
+            .iter()
+            .map(|row| super::Job::from_postgres_row(row))
             .collect();
         ::er_span::check(&__span, decoded)
     }
@@ -869,38 +878,11 @@ LIMIT $4
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Lock the job row for a pass that treats its task rows as a set (readiness, clear, the fused finish-and-advance), so the three serialize on the job row rather than racing under READ COMMITTED.
@@ -952,38 +934,11 @@ FOR UPDATE
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The dispatcher's queue-wait gauge: when the oldest claimable job became due, aggregated across tenants; no tenant identity leaves this query. Excludes jobs not yet due and jobs behind claim's writer lock or org cap; counts a job held only by an unreleased remote attempt.
@@ -1088,14 +1043,17 @@ GROUP BY resource_class
 
 pub mod update {
     //! @generated query functions for this entity + operation.
-    /// A new dispatcher epoch takes ownership of every live run at start-up (replicas: 1, Recreate: the old process finished or died), enumerating jobs before their task rows (§6.6).
+    /// A new dispatcher epoch takes ownership of every live run at start-up (replicas: 1, Recreate: the old process finished or died). A job killed between its committed dispatching claim and its planning transaction returns to queued so the writer slot cannot strand it.
     pub async fn adopt(
         client: &impl ::tokio_postgres::GenericClient,
         owner_epoch: &str,
     ) -> ::std::result::Result<Vec<super::Job>, ::tokio_postgres::Error> {
         const SQL: &str = "UPDATE public.jobs
-SET owner_epoch = $1, updated_at = now()
-WHERE state IN ('running', 'canceling')
+SET state = CASE WHEN state = 'dispatching' THEN 'queued' ELSE state END,
+    owner_epoch = CASE WHEN state = 'dispatching' THEN owner_epoch ELSE $1 END,
+    not_before = CASE WHEN state = 'dispatching' THEN NULL ELSE not_before END,
+    updated_at = now()
+WHERE state IN ('dispatching', 'running', 'canceling')
 RETURNING
   id,
   org_id,
@@ -1137,38 +1095,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Cancel with the org slot held: a queued job dies directly; a dispatching or running one becomes canceling — still inside the one-active-per-org predicate — until every pod is provably gone (§5.6).
@@ -1223,38 +1154,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Claim the highest-priority runnable job whose DATASET has no active job and no unresolved remote attempt, and whose org is under its concurrency cap (FOR UPDATE SKIP LOCKED); returns the claimed row, or none. The cap's COUNT is race-free only under the claim advisory lock the pg wrapper holds; the per-dataset partial unique is the database backstop.
@@ -1360,38 +1264,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Record a job's next/terminal state, stamping finished_at for terminal states.
@@ -1494,38 +1371,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A planning refusal (a kind that does not parse, an assembly failure) is terminal in the planning transaction itself: the one statement besides plan.sql that leaves dispatching.
@@ -1584,38 +1434,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The clear's job half: bump clear_number (the fence every pre-clear readiness verdict fails against) and send a finished job back through the existing claim path; planning then inserts nothing (ON CONFLICT) and the cleared rows are found in none.
@@ -1670,38 +1493,11 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Requeue a failed/canceled job with not_before = now(). The whole job re-runs; partial resumption is the task ledger's job, through clear.
@@ -1790,37 +1586,10 @@ RETURNING
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Job {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                kind: row.get("kind"),
-                params: row.get("params"),
-                state: row.get("state"),
-                priority: row.get("priority"),
-                idempotency_key: row.get("idempotency_key"),
-                run_id: row.get("run_id"),
-                attempt: row.get("attempt"),
-                max_attempts: row.get("max_attempts"),
-                error_class: row.get("error_class"),
-                error_detail: row.get("error_detail"),
-                not_before: row.get("not_before"),
-                created_by: row.get("created_by"),
-                schedule_id: row.get("schedule_id"),
-                resource_class: row.get("resource_class"),
-                trace_context: row.get("trace_context"),
-                structural_fingerprint: row.get("structural_fingerprint"),
-                policy_hash: row.get("policy_hash"),
-                image_digest: row.get("image_digest"),
-                clear_number: row.get("clear_number"),
-                owner_epoch: row.get("owner_epoch"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-                started_at: row.get("started_at"),
-                finished_at: row.get("finished_at"),
-            })
-            .collect())
+            .map(|row| super::Job::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

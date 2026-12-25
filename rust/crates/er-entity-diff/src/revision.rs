@@ -103,6 +103,23 @@ fn diff_entity(
 ) {
     let base_columns = columns_by_name(base);
     let head_columns = columns_by_name(head);
+    for name in &head.deprecated_columns {
+        if !base.deprecated_columns.contains(name) {
+            out.push(DiffItem {
+                relation: relation.to_string(),
+                severity: Severity::Safe,
+                message: format!("column {name} was deprecated"),
+            });
+        }
+    }
+    for name in &base.deprecated_columns {
+        if !head.deprecated_columns.contains(name) && head_columns.contains_key(name.as_str()) {
+            out.push(breaking(
+                relation,
+                format!("column {name} had its deprecation retracted"),
+            ));
+        }
+    }
     for (name, head_column) in &head_columns {
         let Some(base_column) = base_columns.get(name) else {
             let severity = if missing_column_is_additive(store, head_column) {
@@ -165,7 +182,19 @@ fn diff_entity(
     }
     for name in base_columns.keys() {
         if !head_columns.contains_key(name) {
-            out.push(breaking(relation, format!("column {name} was removed")));
+            if base
+                .deprecated_columns
+                .iter()
+                .any(|deprecated| deprecated.as_str() == *name)
+            {
+                out.push(DiffItem {
+                    relation: relation.to_string(),
+                    severity: Severity::Safe,
+                    message: format!("deprecated column {name} left the catalog"),
+                });
+            } else {
+                out.push(breaking(relation, format!("column {name} was removed")));
+            }
         }
     }
     if base.key != head.key {
@@ -311,5 +340,43 @@ mod tests {
         assert!(diff.changes.iter().any(|change| {
             change.severity == Severity::Breaking && change.message.contains("changed in place")
         }));
+    }
+
+    #[test]
+    fn deprecation_is_a_two_release_removal_contract() {
+        let base = entity();
+        let mut deprecated = base.clone();
+        deprecated
+            .deprecated_columns
+            .push("display_name".to_string());
+        let diff = diff_catalogs(&catalog(&base), &catalog(&deprecated), Store::Postgres);
+        assert!(diff.changes.iter().any(|change| {
+            change.severity == Severity::Safe
+                && change.message == "column display_name was deprecated"
+        }));
+        assert_eq!(diff.version_errors, Vec::<String>::new());
+
+        let mut removed = deprecated.clone();
+        removed
+            .columns
+            .retain(|column| column.name != "display_name");
+        removed.deprecated_columns.clear();
+        let diff = diff_catalogs(&catalog(&deprecated), &catalog(&removed), Store::Postgres);
+        assert!(diff.changes.iter().any(|change| {
+            change.severity == Severity::Safe
+                && change.message == "deprecated column display_name left the catalog"
+        }));
+        assert_eq!(diff.version_errors, Vec::<String>::new());
+        assert_eq!(
+            diff.unapproved_breaking(&BTreeSet::new()),
+            Vec::<&DiffItem>::new()
+        );
+
+        let diff = diff_catalogs(&catalog(&base), &catalog(&removed), Store::Postgres);
+        assert!(diff.changes.iter().any(|change| {
+            change.severity == Severity::Breaking
+                && change.message == "column display_name was removed"
+        }));
+        assert_eq!(diff.version_errors.len(), 1);
     }
 }

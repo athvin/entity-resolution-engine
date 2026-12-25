@@ -243,7 +243,10 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
         )
         .await
         .unwrap();
-    assert!(pg::resume_job(&client, &res_org, &resumed).await.unwrap());
+    let replacement = pg::resume_job(&client, &res_org, &resumed)
+        .await
+        .unwrap()
+        .unwrap();
     let got = oldest_due(&client).await;
     assert_eq!(
         got,
@@ -306,7 +309,7 @@ async fn snapshots_count_live_pod_claims_and_queued_jobs() {
     // hold above was real, and the fence is the one hold the age ignores.
     assert_eq!(
         claim_all(&client).await,
-        BTreeSet::from([free.clone(), resumed.clone()])
+        BTreeSet::from([free.clone(), replacement])
     );
     client
         .execute(

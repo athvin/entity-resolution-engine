@@ -156,7 +156,9 @@ fn assembly_refusals() {
     let _ = d.source::<Init>();
     assert_eq!(
         d.build().unwrap_err(),
-        AssemblyError::DuplicateTaskName { task_id: "init" }
+        AssemblyError::DuplicateTaskName {
+            task_id: "init".into()
+        }
     );
 
     // Empty graph.
@@ -173,8 +175,8 @@ fn assembly_refusals() {
     assert_eq!(
         d.build().unwrap_err(),
         AssemblyError::UnorderedLakeWriters {
-            a: "fork_a",
-            b: "fork_b"
+            a: "fork_a".into(),
+            b: "fork_b".into()
         }
     );
 
@@ -197,7 +199,7 @@ fn assembly_refusals() {
     assert_eq!(
         d.build().unwrap_err(),
         AssemblyError::EscalateOnFixedL {
-            task_id: "big_match"
+            task_id: "big_match".into()
         }
     );
 
@@ -252,7 +254,9 @@ fn foreign_handles_are_rejected_even_when_the_index_exists() {
     let _ = first.then::<Ingest>((foreign,));
     assert_eq!(
         first.build().unwrap_err(),
-        AssemblyError::ForeignUpstream { task_id: "ingest" }
+        AssemblyError::ForeignUpstream {
+            task_id: "ingest".into()
+        }
     );
 
     let mut first: DagBuilder<(), ()> = DagBuilder::new("first_control");
@@ -261,7 +265,7 @@ fn foreign_handles_are_rejected_even_when_the_index_exists() {
     assert_eq!(
         first.build().unwrap_err(),
         AssemblyError::ForeignUpstream {
-            task_id: "register"
+            task_id: "register".into()
         }
     );
 
@@ -270,7 +274,9 @@ fn foreign_handles_are_rejected_even_when_the_index_exists() {
     let _ = first.epilogue::<Finish>(&[foreign.id()], TriggerRule::AllTerminal);
     assert_eq!(
         first.build().unwrap_err(),
-        AssemblyError::ForeignUpstream { task_id: "finish" }
+        AssemblyError::ForeignUpstream {
+            task_id: "finish".into()
+        }
     );
 }
 
@@ -287,7 +293,7 @@ fn invalid_upstream_indices_are_rejected_before_readiness() {
     assert_eq!(
         crate::assembly::assemble("out_of_range".into(), nodes).unwrap_err(),
         AssemblyError::InvalidUpstream {
-            task_id: "ingest",
+            task_id: "ingest".into(),
             upstream: 5
         }
     );
@@ -298,7 +304,7 @@ fn invalid_upstream_indices_are_rejected_before_readiness() {
     assert_eq!(
         crate::assembly::assemble("self_edge".into(), nodes).unwrap_err(),
         AssemblyError::InvalidUpstream {
-            task_id: "ingest",
+            task_id: "ingest".into(),
             upstream: 1
         }
     );

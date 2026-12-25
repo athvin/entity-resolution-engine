@@ -73,9 +73,7 @@ export function EntityLinksPanel({
   return (
     <Card data-testid="entity-links">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Related entities
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Related entities</CardTitle>
         <CardDescription>
           A link records that two entities belong together without merging them — a household, a
           parent company. Both keep their own records and their own golden values.

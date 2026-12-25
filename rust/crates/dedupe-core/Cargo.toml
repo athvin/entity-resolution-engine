@@ -42,7 +42,6 @@ petgraph = "0.8"
 er-span = { version = "0.1.0", path = "../er-span" }
 
 [dev-dependencies]
-anyhow = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 criterion = { version = "0.8", features = ["html_reports"] }

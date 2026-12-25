@@ -154,6 +154,24 @@ impl Tag {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            name: row.try_get("name")?,
+            description: row.try_get("description")?,
+            kind: row.try_get("kind")?,
+            apply_min_role: row.try_get("apply_min_role")?,
+            active: row.try_get("active")?,
+            created_by: row.try_get("created_by")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -200,21 +218,11 @@ RETURNING id, org_id, name, description, kind, apply_min_role, active, created_b
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Tag {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                description: row.get("description"),
-                kind: row.get("kind"),
-                apply_min_role: row.get("apply_min_role"),
-                active: row.get("active"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Tag::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -242,21 +250,11 @@ WHERE org_id = $1 AND id = $2 AND active
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Tag {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                description: row.get("description"),
-                kind: row.get("kind"),
-                apply_min_role: row.get("apply_min_role"),
-                active: row.get("active"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Tag::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The live tags on one subject — the chips shown on an entity or a review. Declared on `tag` rather than `tagging` because it returns TAG rows, and a control-plane statement's `returns: entity` means its own entity's shape: a read belongs to the entity it returns, not the one it joins through. Joins rather than denormalising the name onto the tagging, so renaming a tag needs no backfill.
@@ -291,21 +289,11 @@ ORDER BY t.name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Tag {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                description: row.get("description"),
-                kind: row.get("kind"),
-                apply_min_role: row.get("apply_min_role"),
-                active: row.get("active"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Tag::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// The tenant's live vocabulary, alphabetical. Retired tags are excluded here and everywhere else a tag is offered, so a soft delete is indistinguishable from a delete to every reader — the pattern `webhook/read/list_active` established.
@@ -330,21 +318,11 @@ ORDER BY name
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Tag {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                description: row.get("description"),
-                kind: row.get("kind"),
-                apply_min_role: row.get("apply_min_role"),
-                active: row.get("active"),
-                created_by: row.get("created_by"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Tag::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

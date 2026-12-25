@@ -447,11 +447,11 @@ protection matches). Check the name first.
 either upgrade or add an ignore **with a justification**, in its own PR.
 
 **A dependabot PR cannot go green.** Check first whether the dependency is
-pinned to another crate's major — `arrow` to `duckdb`'s, `datafusion` to
-`ff-analysis`'s. Those three are now excluded from major updates in
-`.github/dependabot.yml` (each with the compiler error that proved it), so the
-bot should not propose them at all; if one appears anyway, close it. The
-unblocker is upstream, never a fix in the PR.
+pinned to another crate's major — `arrow` to `duckdb`'s, or one `datafusion-*`
+crate to the rest of the local planner's set. Those are excluded from major
+updates in `.github/dependabot.yml` (each with the compiler error that proved
+it), so the bot should not propose them at all; if one appears anyway, close it.
+The unblocker is a coordinated upgrade, never a fix in the isolated PR.
 
 **Adding a gate.** Decide whether it should be required, and make it report on
 every PR if so (the `detect` + `if:` pattern). Then **observe it failing**
@@ -467,3 +467,9 @@ examining nothing.
   coding-agent design behind `agent-task.yml`. Phase 1 is in the tree; the
   later phases, including the ARC scale set its §5 describes, are design only,
   so read it as a plan rather than as the account of a running system.
+
+## Production blue/green canary
+
+[The deploy-canary runbook](references/deploy-canary.md) covers what the probe
+measures, how its verdict drains and clears, the `CanaryFailures` alarm, and
+how to flip back.

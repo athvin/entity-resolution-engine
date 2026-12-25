@@ -22,7 +22,7 @@ UPDATE and a MERGE; `delete` holds DELETE.
 | `description` | yes | non-empty prose — the tree doubles as documentation |
 | `params` | default `[]` | `{ name, type, nullable }`; **params default `nullable: false`** (an optional filter says `nullable: true` explicitly) |
 | `returns` | yes | `entity` (the full column set, in order), `none` (a write), or a typed column list `{ name, type, nullable }` — **result columns default `nullable: true`** (non-null is an opt-in claim the analyser must prove and the generated `from_batches` enforces at runtime) |
-| `mode` | default `full` | `partial` skips only the DataFusion *planner* (for MERGE, ON CONFLICT, SKIP LOCKED, DuckDB-only functions); parsing and the AST rules (E004/E005/E009/E010/E011/E012) still run, and the oracle supplies the output shape |
+| `mode` | default `full` | `partial` skips only the DataFusion *planner* (for MERGE, ON CONFLICT, SKIP LOCKED, DuckDB-only functions); parsing and the AST rules (E004/E005/E009/E010/E011/E012/E017) still run, and the oracle supplies the output shape |
 | `pin` | default `snapshot` | `live` opts a lake read out of the snapshot pin; requires `pin_reason`; rejected anywhere but a lake read |
 | `pin_reason` | with `pin: live` | the written justification; forbidden otherwise |
 | `reads` | default `[]` | entity NAMES (not relations) this statement reads beyond its own — enforced by E009, consumed by the differ's impact report |
@@ -107,6 +107,7 @@ Cross-entity read — `entities/assertion/create/from_review.yaml` declares
 | E014 | an UPDATE, MERGE matched-update arm or `ON CONFLICT DO UPDATE` assigns `updated_at` | add `updated_at = $updated_at` (lake, run-logical) or `updated_at = now()` (control) to the SET list |
 | E015 | a MERGE's ON clause matches on exactly the declared `natural_key` (or `[id]` when none) | declare the natural key on the entity, or fix the ON clause to match it |
 | E016 | every control statement has a real scope; org/dataset parameters are non-null varchars used in equality predicates or corresponding INSERT columns (including INSERT..SELECT); lake statements reject control scopes | declare the smallest valid scope and bind it, or use `scope: internal` with a specific `scope_reason` |
+| E017 | no statement reads or writes a column named in an entity's `deprecated_columns` | remove the reference in the deprecation release; only the following release may remove the column from the catalog |
 
 The design doc documents further codes that are **deliberately not implemented**
 and never fire. The analyser in `er-sql-check` is authoritative about which
@@ -152,4 +153,4 @@ Per statement, one Rust fn in `rust/crates/er-entities/src/<entity>.rs` under
   via the generated `er_entities::batch` module) + `fn -> Vec<Row>`.
 - Lake writes → `fn(conn, …) -> duckdb::Result<usize>`.
 - Control statements → `async fn(client: &tokio_postgres::Client, …)`
-  returning `Vec<Entity>` (entity reads / RETURNING), `Vec<NameRow>` for a typed read projection, or `u64` (`returns: none`). Typed control reads map declared columns with `Row::try_get`, so a runtime type/null mismatch returns an error; their shape is also checked by E003. Typed control writes remain unsupported.
+  returning `Vec<Entity>` (entity reads / RETURNING), `Vec<NameRow>` for a typed read projection, or `u64` (`returns: none`). All control reads use fallible decoding: full entities call their generated `from_postgres_row`, and typed projections call `Row::try_get`. Missing columns and runtime type/null mismatches return errors; E003 also checks every declared shape. Typed control writes remain unsupported.

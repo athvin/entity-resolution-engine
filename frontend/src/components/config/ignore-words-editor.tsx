@@ -247,9 +247,7 @@ export function IgnoreWordsEditor({ org }: { org: string }) {
   return (
     <Card data-testid="ignore-words-editor">
       <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Ignore-word dictionaries
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Ignore-word dictionaries</CardTitle>
       </CardHeader>
       <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
         {query.isPending ? (

@@ -4,8 +4,8 @@
 //! the CHECK or REFERENCES the fresh DDL gives it inline, so dev, prod and a
 //! freshly provisioned store enforced different rules (`tags.kind`,
 //! `tags.apply_min_role`, and every `accepted_values` or FK column added after a
-//! store's birth). Now the reconciler's ADD carries them, and every boot's
-//! baseline replay adds any that are missing.
+//! store's birth). Now the reconciler's ADD carries them, and boot preflight
+//! sends a store with any missing constraint through the baseline repair.
 //!
 //! The proof: snapshot every CHECK and FK constraint of a fresh store, drop
 //! them all (a store healed before the fix), boot again, and compare.

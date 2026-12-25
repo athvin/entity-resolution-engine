@@ -1,11 +1,11 @@
-//! `ensure_schema` against a LIVE OLDER store (behind `ER_TEST_PG_DSN`): the
-//! baseline replay carries indexes over columns the reconciler has not added
-//! yet, and on a store from before those columns existed the CREATE must be
-//! deferred past the reconcile rather than failing the boot. Found the hard
-//! way: the dev stack's control-plane volume predated the dataset columns and
-//! `er-server migrate` died with `column "dataset_id" does not exist` — a
-//! fresh database can never reproduce this, because there the baseline creates
-//! every table already carrying its full column set. Run with:
+//! `ensure_schema` against a LIVE OLDER store (behind `ER_TEST_PG_DSN`): table
+//! constraints can reference columns the reconciler has not added yet, so those
+//! statements defer past the reconcile; secondary indexes follow in their own
+//! online phase. Found the hard way: the dev stack's control-plane volume
+//! predated the dataset columns and `er-server migrate` died with `column
+//! "dataset_id" does not exist` — a fresh database can never reproduce this,
+//! because there the baseline creates every table already carrying its full
+//! column set. Run with:
 //!   ER_TEST_PG_DSN='host=localhost port=5433 user=er password=er dbname=er' \
 //!     cargo test -p er-server --test main pg_schema_replay
 //!
@@ -14,6 +14,8 @@
 use er_server::pg;
 
 use crate::common;
+
+const TEST_IMAGE: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
 #[tokio::test]
 async fn a_live_older_store_boots_through_the_deferred_replay() {
@@ -78,9 +80,9 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
 
     // ---- phase 2: the next boot heals the whole distance -------------------
     //
-    // Baseline replay (deferring every statement that needs the missing
-    // columns), reconcile (adding them back), the deferred statements, both
-    // fixups, and the convergence sweep — one call, no hand-holding.
+    // Baseline replay (deferring every constraint that needs the missing
+    // columns), reconcile (adding them back), the deferred statements, online
+    // indexes, both fixups, and the convergence sweep — one call.
     pg::ensure_schema(&mut client).await.unwrap();
 
     let healed: i64 = client
@@ -107,7 +109,7 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .get(0);
     assert!(
         lock_index,
-        "the per-dataset writer lock is one of the deferred statements and must come back"
+        "the per-dataset writer lock must come back in the online index phase"
     );
     let converged: i64 = client
         .query_one(
@@ -124,18 +126,12 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         "the aged org converged to its default dataset"
     );
 
-    // ---- phase 3: an APPLIED contract fixup must not refuse a boot ---------
-    //
-    // `0004_dataset_id_required` is the registry's first gated `Kind::Contract`:
-    // it may only run on a store that recorded the release which stopped
-    // addressing these rows by org. Give the guard a history it cannot possibly
-    // satisfy — a catalog version no build ever carried — while leaving the
-    // ledger row phase 2 wrote in place.
-    //
-    // Boot must still succeed. Once the ledger says the fixup ran, the removal
-    // has already happened, so a refusal could not undo it; it would only
-    // strand a store that migrated correctly, permanently and on every
-    // subsequent boot. That is why the ledger is consulted before the guard.
+    // ---- phase 3: an APPLIED contract fixup must not refuse ---------------
+    // Apply the contract while this fresh fixture has only current history,
+    // then add a catalog no build ever carried. The ledger row is consulted
+    // before the history guard, so the already-applied removal cannot strand
+    // a correctly migrated store.
+    pg::migrate_contract(&mut client, TEST_IMAGE).await.unwrap();
     let foreign = "0".repeat(64);
     client
         .execute(
@@ -146,25 +142,25 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
         .await
         .unwrap();
     pg::ensure_schema(&mut client).await.unwrap();
+    pg::migrate_contract(&mut client, TEST_IMAGE).await.unwrap();
 
-    // ---- phase 4: ...because that history really is unsatisfiable ----------
-    //
-    // The control for phase 3. Drop only the one ledger row and the same boot
-    // now refuses, which is what makes phase 3's success attributable to the
-    // ordering rather than to a guard that never fires.
+    // ---- phase 4: an UNAPPLIED contract still refuses ----------------------
     client
         .execute(
             "DELETE FROM public.fixups WHERE name = $1",
-            &[&"0004_dataset_id_required"],
+            &[&"0013_drop_org_scoped_unique_keys"],
         )
         .await
         .unwrap();
-    let err = pg::ensure_schema(&mut client).await.expect_err(
-        "an unapplied contract fixup on a store missing its expand release must refuse",
-    );
+    pg::ensure_schema(&mut client)
+        .await
+        .expect("expand never runs a destructive contract");
+    let err = pg::migrate_contract(&mut client, TEST_IMAGE)
+        .await
+        .expect_err("an unapplied contract missing its expand release must refuse");
     match err {
         pg::SchemaError::ContractNotReady { fixup, .. } => {
-            assert_eq!(fixup, "0004_dataset_id_required");
+            assert_eq!(fixup, "0013_drop_org_scoped_unique_keys");
         }
         other => panic!("expected ContractNotReady, got {other}"),
     }
@@ -181,7 +177,7 @@ async fn a_live_older_store_boots_through_the_deferred_replay() {
     client
         .execute(
             "INSERT INTO public.fixups (id, name, applied_by)
-             VALUES ($1, '0004_dataset_id_required', 'pg_schema_replay')",
+             VALUES ($1, '0013_drop_org_scoped_unique_keys', 'pg_schema_replay')",
             &[&er_ids::new_v7()],
         )
         .await

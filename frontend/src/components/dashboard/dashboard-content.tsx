@@ -8,7 +8,9 @@ import { AlertTriangle, CheckCircle2, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FeaturePanel, Percent } from "@/components/ui/feature-panel";
 import { PageHeader } from "@/components/ui/page-header";
+import { RingGauge } from "@/components/ui/ring-gauge";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 import { attributeLabel } from "@/lib/domain/attributes";
 import { goldenRecordLabel } from "@/lib/domain/grain";
@@ -29,7 +31,7 @@ import {
   useRecordUsage,
   type RecordUsage,
 } from "@/lib/query/record-usage";
-import { JobRail } from "@/components/runs/pipeline-rail";
+import { JobRail, RAIL_OWN_LINE } from "@/components/runs/pipeline-rail";
 import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { FirstResultsCard } from "@/components/dashboard/first-results";
 import { ContinueTourCard, useFounderTourUnfinished } from "@/components/tour/continue-tour";
@@ -173,55 +175,152 @@ function OnboardingChecklist({
   );
 }
 
+/**
+ * One figure in the summary: the label, then the number. No box of its own:
+ * the row is one statement about the dataset, read left to right.
+ */
 function Tile({
   label,
   value,
   testId,
-  emphasis,
+  caution = false,
 }: {
   label: string;
   value: number | undefined;
   testId: string;
-  /**
-   * `golden` is the page's one inverted surface: the golden records are what
-   * everything else on this row exists to produce. `caution` colours the
-   * figure when it is above zero, for the count that is waiting on a person;
-   * the label already says what it counts.
-   */
-  emphasis?: "golden" | "caution";
+  /** Colours the figure when it is above zero, for the count that is waiting
+   * on a person; the label already says what it counts. */
+  caution?: boolean;
 }) {
   return (
-    <Card
-      data-testid={testId}
-      className={cn(emphasis === "golden" && "bg-foreground text-background border-foreground")}
-    >
-      <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle
-          className={cn(
-            "text-xs font-medium tracking-wide uppercase",
-            emphasis === "golden" ? "text-background" : "text-muted-foreground",
+    <div className="flex flex-col lg:flex-row lg:items-baseline lg:gap-x-2.5" data-testid={testId}>
+      <span className="text-muted-foreground text-sm">{label}</span>
+      {value === undefined ? (
+        <Skeleton className="h-6 w-12" />
+      ) : (
+        // Still when the figure first arrives (motion.md, "Seen while
+        // watching"): it used to fade in on every load. A figure that changes
+        // while watched shows its new value rising in — the old value, then
+        // the new one, never a count between them.
+        <TileFigure value={value} className={cn(caution && value > 0 && "text-caution")}>
+          {value.toLocaleString()}
+        </TileFigure>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What the dataset came down to: the golden records first and largest, because
+ * they are what everything else here exists to produce, and how good the data
+ * behind them is. The counts that explain the figure sit in one strip above.
+ */
+function ResolvedSummary({
+  org,
+  ds,
+  metrics,
+  dq,
+}: {
+  org: string;
+  ds: string;
+  metrics: ReturnType<typeof useMetrics>["data"];
+  dq: DataQuality | undefined;
+}) {
+  return (
+    <FeaturePanel
+      aria-label="Resolved records"
+      title="Golden records"
+      description="One trusted record for each match we found."
+      figure={
+        <div data-testid="tile-entities">
+          {metrics === undefined ? (
+            <Skeleton className="h-16 w-32" />
+          ) : (
+            <TileFigure
+              value={metrics.entities}
+              className="text-6xl leading-none font-light tracking-tight lg:text-7xl"
+            >
+              {metrics.entities.toLocaleString()}
+            </TileFigure>
           )}
-        >
-          {label}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
-        {value === undefined ? (
-          <Skeleton className="h-8 w-20" />
-        ) : (
-          // Still when the figure first arrives (motion.md, "Seen while
-          // watching"): it used to fade in on every load. A figure that changes
-          // while watched shows its new value rising in — the old value, then
-          // the new one, never a count between them.
-          <TileFigure
-            value={value}
-            className={cn(emphasis === "caution" && value > 0 && "text-caution")}
-          >
-            {value.toLocaleString()}
-          </TileFigure>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      }
+      finding={
+        metrics !== undefined &&
+        metrics.records > 0 && (
+          <div className="flex flex-col items-start gap-3">
+            <p>
+              Built from{" "}
+              <strong className="text-brand-ink font-semibold">
+                {metrics.records.toLocaleString()} records
+              </strong>{" "}
+              across your sources.
+            </p>
+            <Link href={`/${org}/${ds}/records`} className="underline underline-offset-4">
+              Browse records
+            </Link>
+          </div>
+        )
+      }
+    >
+      {metrics?.records === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          Your data quality shows here after the first run.
+        </p>
+      ) : (
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4" data-testid="data-quality">
+          <QualityRate
+            label="Quality score"
+            hint="higher is better"
+            value={dq?.dq_score}
+            testId="dq-score"
+            lead
+          />
+          <QualityRate label="Junk" hint="lower is better" value={dq?.junk_rate} testId="dq-junk" />
+          <QualityRate
+            label="Stale"
+            hint="lower is better"
+            value={dq?.stale_rate}
+            testId="dq-stale"
+          />
+          <QualityRate
+            label="Duplicates"
+            hint="found and grouped"
+            value={dq?.duplicate_rate}
+            testId="dq-duplicate"
+          />
+        </dl>
+      )}
+    </FeaturePanel>
+  );
+}
+
+/** The counts behind the golden records, as one strip. */
+function CountStrip({
+  metrics,
+  reviewCount,
+}: {
+  metrics: ReturnType<typeof useMetrics>["data"];
+  reviewCount: number | undefined;
+}) {
+  return (
+    <section
+      aria-label="Counts"
+      className="bg-card grid grid-cols-2 gap-x-8 gap-y-3 rounded-3xl border px-6 py-3.5 lg:flex lg:items-baseline lg:justify-between lg:rounded-full lg:px-8"
+    >
+      <Tile label="Records" value={metrics?.records} testId="tile-records" />
+      <Tile
+        label="Duplicate groups"
+        value={metrics?.duplicate_groups}
+        testId="tile-duplicate-groups"
+      />
+      <Tile
+        label="Records in groups"
+        value={metrics?.records_in_duplicate_groups}
+        testId="tile-records-in-groups"
+      />
+      <Tile label="Open reviews" value={reviewCount} testId="tile-open-reviews" caution />
+    </section>
   );
 }
 
@@ -239,11 +338,7 @@ function TileFigure({
   return (
     <div
       key={seen}
-      className={cn(
-        "text-2xl font-semibold tabular-nums lg:text-3xl",
-        seen > 0 && "animate-rise-in",
-        className,
-      )}
+      className={cn("text-xl font-semibold tabular-nums", seen > 0 && "animate-rise-in", className)}
       data-testid="tile-figure"
     >
       {children}
@@ -251,86 +346,88 @@ function TileFigure({
   );
 }
 
-/** A 0..1 fraction rendered as a whole-percent KPI. */
-function PctTile({
+/** A 0..1 fraction as a ring, with what it measures and which way is good. */
+function QualityRate({
   label,
+  hint,
   value,
   testId,
+  lead = false,
 }: {
   label: string;
+  hint: string;
   value: number | undefined;
   testId: string;
+  lead?: boolean;
 }) {
   return (
-    <Card data-testid={testId}>
-      <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          {label}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="p-4 pt-0 lg:p-6 lg:pt-0">
+    <div className="flex flex-col-reverse items-center gap-3 text-center" data-testid={testId}>
+      <dt className="flex flex-col gap-0.5 text-sm font-medium">
+        {label}
+        <span className="text-muted-foreground text-xs font-normal">{hint}</span>
+      </dt>
+      <dd className="flex w-full justify-center">
         {value === undefined ? (
-          <Skeleton className="h-8 w-20" />
+          <Skeleton className="size-32 rounded-full" />
         ) : (
-          <TileFigure value={value}>{Math.round(value * 100)}%</TileFigure>
+          <RingGauge share={value} quiet={!lead}>
+            <TileFigure value={value} className="text-3xl font-light tracking-tight">
+              <Percent value={Math.round(value * 100)} />
+            </TileFigure>
+          </RingGauge>
         )}
-      </CardContent>
-    </Card>
+      </dd>
+    </div>
   );
 }
 
-/** Read-only data-quality scores (PR 2.1/2.2). Strictly monochrome — the
- * completeness bars are foreground-on-muted, no colour. */
-function DataQualitySection({ dq }: { dq: DataQuality | undefined }) {
+/**
+ * How completely each field is filled, emptiest first, since that is the one
+ * to act on. Only a thin one takes a colour.
+ */
+function FieldCompleteness({ dq }: { dq: DataQuality }) {
+  const fields = Object.entries(dq.completeness.by_attribute).sort(([, a], [, b]) => a - b);
   return (
-    <section className="flex flex-col gap-3 lg:gap-4" data-testid="data-quality">
-      <h2 className="text-muted-foreground text-sm font-medium tracking-wide uppercase">
-        Data quality
-      </h2>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <PctTile label="DQ score" value={dq?.dq_score} testId="dq-score" />
-        <PctTile label="Junk rate" value={dq?.junk_rate} testId="dq-junk" />
-        <PctTile label="Stale rate" value={dq?.stale_rate} testId="dq-stale" />
-        <PctTile label="Duplicate rate" value={dq?.duplicate_rate} testId="dq-duplicate" />
-      </div>
-      {dq && (
-        <Card data-testid="dq-completeness">
-          <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Completeness by attribute
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-2 p-4 pt-0 lg:p-6 lg:pt-0">
-            {Object.entries(dq.completeness.by_attribute).map(([attr, frac]) => (
-              <div key={attr} className="grid grid-cols-[9rem_1fr_3rem] items-center gap-3 text-sm">
-                <span className="truncate" title={attr}>
-                  {attributeLabel(attr)}
-                </span>
-                <span className="bg-muted h-2 overflow-hidden rounded-full">
-                  <span
-                    className={cn(
-                      "block h-full rounded-full",
-                      frac < THIN_COMPLETENESS ? "bg-caution" : "bg-brand",
-                    )}
-                    style={{ width: `${String(Math.round(frac * 100))}%` }}
-                  />
-                </span>
-                {/* A thin field is said by the bar's length and the figure; the
-                    caution colour repeats it on both. */}
+    <Card className="p-5 lg:p-7" data-testid="dq-completeness">
+      <h2 className="text-lg font-semibold tracking-tight">How complete each field is</h2>
+      <p className="text-muted-foreground mt-1 text-sm">
+        Emptiest first, since that is where to start.
+      </p>
+      <div className="mt-5 grid gap-3">
+        {fields.map(([attr, frac]) => {
+          const thin = frac < THIN_COMPLETENESS;
+          return (
+            <div
+              key={attr}
+              className="grid grid-cols-[7rem_1fr_3rem] items-center gap-3 text-sm sm:grid-cols-[9rem_1fr_3rem]"
+            >
+              <span className="truncate" title={attr}>
+                {attributeLabel(attr)}
+              </span>
+              <span className="bg-muted h-2.5 overflow-hidden rounded-full">
                 <span
                   className={cn(
-                    "text-right tabular-nums",
-                    frac < THIN_COMPLETENESS ? "text-caution font-medium" : "text-muted-foreground",
+                    "block h-full rounded-full bg-linear-to-r",
+                    thin ? "from-caution/40 to-caution" : "from-brand/30 to-brand",
                   )}
-                >
-                  {Math.round(frac * 100)}%
-                </span>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-    </section>
+                  style={{ width: `${String(Math.round(frac * 100))}%` }}
+                />
+              </span>
+              {/* A thin field is said by the bar's length and the figure; the
+                  caution colour repeats it on both. */}
+              <span
+                className={cn(
+                  "text-right tabular-nums",
+                  thin ? "text-caution font-medium" : "text-muted-foreground",
+                )}
+              >
+                {Math.round(frac * 100)}%
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
 
@@ -344,7 +441,7 @@ function describeRun(run: RunRow): string {
     const seconds = Math.round((Date.parse(finished) - Date.parse(started)) / 1000);
     if (Number.isFinite(seconds) && seconds >= 0) duration = ` in ${String(seconds)}s`;
   }
-  return `${mode} — ${status}${duration}`;
+  return `${mode}, ${status}${duration}`;
 }
 
 /** Below this share of filled values a field is called thin. */
@@ -407,7 +504,7 @@ function nudges(
   }
   if (lastError != null) {
     items.push({
-      text: `last job failed (${lastError}) — see Runs`,
+      text: `The last job failed (${lastError})`,
       tone: "negative",
       label: "failed",
       to: "runs",
@@ -472,7 +569,7 @@ export function DashboardContent({ org }: { org: string }) {
       <PageHeader
         // The dataset's grain is the one fact about it that frames every
         // number below: these are counts of accounts, or of people (#1612).
-        eyebrow={
+        fact={
           dataset.data && (
             <span data-testid="dataset-grain">{goldenRecordLabel(dataset.data.entity_type)}</span>
           )
@@ -491,13 +588,8 @@ export function DashboardContent({ org }: { org: string }) {
       {/* First on the page: what is waiting on a person comes before what the
           data looks like. */}
       {attention.length > 0 && (
-        <Card data-testid="attention-nudges">
-          <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-            <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-              Needs attention
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col p-4 pt-0 text-sm lg:p-6 lg:pt-0">
+        <section aria-label="Needs attention" data-testid="attention-nudges">
+          <Card className="flex flex-col px-4 text-sm">
             {attention.map((item) => (
               <div
                 key={item.text}
@@ -513,35 +605,13 @@ export function DashboardContent({ org }: { org: string }) {
                 </Link>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </Card>
+        </section>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
-        <Tile label="Records" value={metrics.data?.records} testId="tile-records" />
-        <Tile
-          label="Duplicate groups"
-          value={metrics.data?.duplicate_groups}
-          testId="tile-duplicate-groups"
-        />
-        <Tile
-          label="Records in groups"
-          value={metrics.data?.records_in_duplicate_groups}
-          testId="tile-records-in-groups"
-        />
-        <Tile
-          label="Open reviews"
-          value={reviewCount}
-          testId="tile-open-reviews"
-          emphasis="caution"
-        />
-        <Tile
-          label="Golden records"
-          value={metrics.data?.entities}
-          testId="tile-entities"
-          emphasis="golden"
-        />
-      </div>
+      <CountStrip metrics={metrics.data} reviewCount={reviewCount} />
+
+      <ResolvedSummary org={org} ds={ds} metrics={metrics.data} dq={dq.data} />
 
       {/* Where the checklist was, so the results take its place rather than
           arriving somewhere else on the page. */}
@@ -558,7 +628,7 @@ export function DashboardContent({ org }: { org: string }) {
         ))
       )}
 
-      {(metrics.data?.records ?? 0) > 0 && <DataQualitySection dq={dq.data} />}
+      {(metrics.data?.records ?? 0) > 0 && dq.data && <FieldCompleteness dq={dq.data} />}
 
       {activeJob && (
         // The strip arrives only when a job is seen to start while the
@@ -582,36 +652,33 @@ export function DashboardContent({ org }: { org: string }) {
               className={cn(activeJobSeen > 0 && "animate-rise-in")}
               data-testid="active-job-strip"
             >
-              <CardContent className="flex items-center gap-3 p-4 text-sm">
+              <CardContent className="flex flex-wrap items-center gap-3 p-4 text-sm">
                 <span className="font-medium" title={activeJob.kind}>
                   {jobKindLabel(activeJob.kind)}
                 </span>
-                <JobRail org={org} ds={ds} job={activeJob} />
-                <span className="text-muted-foreground ml-auto shrink-0 text-xs">watch →</span>
+                <JobRail org={org} ds={ds} job={activeJob} className={RAIL_OWN_LINE} />
+                <span className="text-muted-foreground ml-auto shrink-0 text-xs">Watch</span>
               </CardContent>
             </Card>
           </RunMorph>
         </Link>
       )}
 
-      <Card data-testid="last-run-strip">
-        <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Last run
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0 text-sm lg:p-6 lg:pt-0">
-          {runs.isPending ? (
-            <Skeleton className="h-5 w-64" />
-          ) : lastRun ? (
-            <span>{describeRun(lastRun)}</span>
-          ) : (
-            <span className="text-muted-foreground">
-              No runs yet — import data and train a model to get started.
-            </span>
-          )}
-        </CardContent>
-      </Card>
+      <div
+        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-2 text-sm"
+        data-testid="last-run-strip"
+      >
+        <h2 className="font-semibold">Last run</h2>
+        {runs.isPending ? (
+          <Skeleton className="h-5 w-64" />
+        ) : lastRun ? (
+          <span>{describeRun(lastRun)}</span>
+        ) : (
+          <span className="text-muted-foreground">
+            No runs yet — import data and train a model to get started.
+          </span>
+        )}
+      </div>
     </div>
   );
 }

@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { effectiveRole, useJobs, useRuns, useSession, type RunRow } from "@/lib/query/hooks";
 import { RunMorph, runOpenLink } from "@/components/runs/run-morph";
 import { useSubmitJob } from "@/lib/query/steward";
-import { JobRail } from "./pipeline-rail";
+import { JobRail, RAIL_OWN_LINE } from "./pipeline-rail";
 import { RunCost } from "./run-cost";
 import { useConfigSegments } from "@/lib/query/blocking";
 import { jobKindLabel, RUN_KINDS } from "@/lib/domain/run-kinds";
@@ -186,8 +186,8 @@ export function RunsContent({ org }: { org: string }) {
                   {jobKindLabel(activeJob.kind)}
                 </span>
                 <StateChip state={activeJob.state} />
-                <JobRail org={org} ds={ds} job={activeJob} />
-                <span className="text-muted-foreground text-xs">watch →</span>
+                <JobRail org={org} ds={ds} job={activeJob} className={RAIL_OWN_LINE} />
+                <span className="text-muted-foreground ml-auto shrink-0 text-xs">Watch</span>
               </CardContent>
             </Card>
           </RunMorph>
@@ -198,9 +198,7 @@ export function RunsContent({ org }: { org: string }) {
 
       <Card data-testid="jobs-table" data-tour="run-status">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Jobs
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Jobs</CardTitle>
         </CardHeader>
         <CardContent className="overflow-x-auto p-4 pt-2 lg:p-6 lg:pt-2">
           {jobs.isPending ? (
@@ -210,7 +208,7 @@ export function RunsContent({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[36rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="py-1.5 pr-4 font-medium">Kind</th>
                   <th className="py-1.5 pr-4 font-medium">State</th>
                   <th className="py-1.5 pr-4 font-medium">Attempt</th>
@@ -251,9 +249,7 @@ export function RunsContent({ org }: { org: string }) {
 
       <Card data-testid="runs-table" data-tour="latest-run">
         <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-          <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-            Run history (lake)
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold">Run history (lake)</CardTitle>
         </CardHeader>
         <CardContent className="overflow-x-auto p-4 pt-2 lg:p-6 lg:pt-2">
           {runs.isPending ? (
@@ -265,7 +261,7 @@ export function RunsContent({ org }: { org: string }) {
           ) : (
             <table className="w-full min-w-[36rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="py-1.5 pr-4 font-medium">Mode</th>
                   <th className="py-1.5 pr-4 font-medium">Status</th>
                   <th className="py-1.5 pr-4 font-medium">Duration</th>

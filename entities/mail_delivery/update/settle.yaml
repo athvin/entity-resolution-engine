@@ -1,0 +1,13 @@
+kind: statement
+operation: update
+mode: partial
+description: "Record a mail transport result. Retryable failures remain pending with bounded exponential backoff; accepted mail is terminal."
+params:
+  - { name: delivered, type: boolean }
+  - { name: retryable, type: boolean }
+  - { name: error, type: varchar, nullable: true }
+  - { name: delivery_id, type: varchar }
+returns: entity
+
+scope: internal
+scope_reason: "Internal outbox operation; the claimed row establishes its tenant."

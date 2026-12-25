@@ -1,11 +1,9 @@
 //! 5-field cron expressions: parsing and "does this minute match".
 //!
-//! The scheduler is a **tick**, not a next-occurrence calculator: the dispatcher
-//! asks once a minute whether each schedule matches the current minute. That
-//! makes a matcher sufficient and keeps the semantics obvious — including the
-//! deliberate absence of catch-up. A dispatcher that was down over a firing does
-//! not backfill it when it returns, exactly like cron(8); backfilling would turn
-//! an outage into a stampede of identical runs.
+//! The dispatcher walks logical minutes from each schedule's durable firing
+//! cursor, so a restart can recover missed firings. This module only parses a
+//! cron expression and answers whether one minute matches; persistence and
+//! idempotent enqueueing belong to the dispatcher.
 //!
 //! Field order is `minute hour day-of-month month day-of-week`, with `*`,
 //! `a`, `a-b`, `*/step`, `a-b/step` and comma-separated lists of those. Day-of-week

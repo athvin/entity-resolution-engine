@@ -5,7 +5,7 @@
 //! analyser and the differ all read, but it is deliberately dependency-light: it
 //! knows the closed eight-type vocabulary ([`ColumnType`]) and the `generate`
 //! block, and nothing about DDL rendering, DataFusion or Arrow. The conversions
-//! into `er-schema`'s `TableSpec` and `ff-analysis`'s `RelSchema` live in the
+//! into `er-schema`'s `TableSpec` and the analyser's `RelSchema` live in the
 //! crates that consume them, so neither a database nor a planner ever enters this
 //! build graph.
 //!

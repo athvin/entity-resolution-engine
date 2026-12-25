@@ -66,9 +66,7 @@ export function EnrichPanel({
   return (
     <Card data-testid="enrich-panel">
       <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          Enrich with AI
-        </CardTitle>
+        <CardTitle className="text-sm font-semibold">Enrich with AI</CardTitle>
         <Button
           size="sm"
           variant="outline"

@@ -9,9 +9,6 @@ version = 2
 # each pulled transitively by a dependency we do not control, and none a
 # safe-upgrade away:
 #   - RUSTSEC-2024-0436: `paste` (feature-complete proc-macro, via arrow/datafusion).
-#   - RUSTSEC-2024-0449: `unsafe-libyaml`, via feather-flow's `serde_yaml`. Our own
-#     crates deliberately use `serde_norway` instead; this reaches us only through
-#     ff-analysis. Retire when feather-flow moves off serde_yaml.
 #   - RUSTSEC-2026-0543 / RUSTSEC-2026-0555: `chrono` and `chrono-tz`, declared
 #     unmaintained on 2026-09-14 with no patched version. Informational, not a
 #     vulnerability. Our own crates (er-cli, er-entities, er-entity-diff,
@@ -30,7 +27,6 @@ version = 2
 # crate for good, and its comment misinforms the next reader.
 ignore = [
     "RUSTSEC-2024-0436",
-    "RUSTSEC-2024-0449",
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0555",
 ]
@@ -66,10 +62,5 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Only crates.io by default.
+# Only crates.io; no git sources are currently permitted.
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# feather-flow's ff-analysis is the entity framework's SQL analyser (DataFusion
-# planning against the entity catalog). It is a sibling repo by the same author,
-# pinned by rev in er-sql-check; a tag replaces the rev once the integration
-# settles. Public repo, fetched over HTTPS in CI.
-allow-git = ["https://github.com/athvin/feather-flow"]

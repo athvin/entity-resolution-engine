@@ -86,6 +86,29 @@ impl SalesforceDelegatedGrant {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            sf_org_id: row.try_get("sf_org_id")?,
+            sf_user_id: row.try_get("sf_user_id")?,
+            sf_username: row.try_get("sf_username")?,
+            refresh_token: row.try_get("refresh_token")?,
+            scopes: row.try_get("scopes")?,
+            allow_automatic: row.try_get("allow_automatic")?,
+            status: row.try_get("status")?,
+            authorized_by: row.try_get("authorized_by")?,
+            revoked_reason: row.try_get("revoked_reason")?,
+            revoked_at: row.try_get("revoked_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -176,26 +199,11 @@ LIMIT 1
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SalesforceDelegatedGrant {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                sf_org_id: row.get("sf_org_id"),
-                sf_user_id: row.get("sf_user_id"),
-                sf_username: row.get("sf_username"),
-                refresh_token: row.get("refresh_token"),
-                scopes: row.get("scopes"),
-                allow_automatic: row.get("allow_automatic"),
-                status: row.get("status"),
-                authorized_by: row.get("authorized_by"),
-                revoked_reason: row.get("revoked_reason"),
-                revoked_at: row.get("revoked_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SalesforceDelegatedGrant::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A connection's most recent grant WITHOUT its token — the status a tenant may see.
@@ -295,25 +303,10 @@ RETURNING id, org_id, salesforce_connection_id, sf_org_id, sf_user_id, sf_userna
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::SalesforceDelegatedGrant {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                sf_org_id: row.get("sf_org_id"),
-                sf_user_id: row.get("sf_user_id"),
-                sf_username: row.get("sf_username"),
-                refresh_token: row.get("refresh_token"),
-                scopes: row.get("scopes"),
-                allow_automatic: row.get("allow_automatic"),
-                status: row.get("status"),
-                authorized_by: row.get("authorized_by"),
-                revoked_reason: row.get("revoked_reason"),
-                revoked_at: row.get("revoked_at"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::SalesforceDelegatedGrant::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

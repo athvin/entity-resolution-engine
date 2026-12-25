@@ -4,12 +4,15 @@
 //! - `migrate` — ensure the control-plane schema (baseline + reconciler) and
 //!   install the DDL-ledger event triggers; the web-api pod's init container,
 //!   and the one-off master-DSN run the ledger install needs.
+//! - `migrate-contract --expect-image-digest DIGEST` — after old pods retire,
+//!   refuse older/unknown active workers, then apply contract fixups and validate
+//!   deferred constraints.
 //! - `migrate-web` — upgrade the web schema using `ERWEB_DATABASE_URL` and
 //!   its existing Drizzle journal.
-//! - `migrate-tenants [--timeout-secs N]` — enqueue one `lake_migrate` job per
-//!   active org, wait for the dispatcher to run them, print the per-tenant
-//!   report, exit non-zero if any tenant is breaking, errored or timed out;
-//!   the chart's post-upgrade hook and its drift CronJob.
+//! - `migrate-tenants [--plan] [--timeout-secs N]` — plan every lake read-only,
+//!   or enqueue one low-priority `lake_migrate` job per active dataset, wait for
+//!   the dispatcher, and print the per-dataset report. Busy datasets defer;
+//!   breaking and errored lakes fail the hook.
 //! - `install-extensions --dir PATH` — populate a DuckDB extension directory to
 //!   bake into the image. Build-time only; see below.
 //!
@@ -95,7 +98,9 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
         return er_server::dispatcher_bin::run().await;
     }
     match args.get(1).map(String::as_str) {
+        Some("active-image-digests") => return active_image_digests(&args[2..]).await,
         Some("migrate") => return migrate(&args[2..]).await,
+        Some("migrate-contract") => return migrate_contract(&args[2..]).await,
         Some("migrate-web") => {
             if args.len() != 2 {
                 return Err("migrate-web takes no arguments".into());
@@ -222,6 +227,28 @@ fn optional_addr(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+/// `er-server active-image-digests`: distinct planning digests referenced by
+/// active jobs, one per line for deploy preflight and template retention.
+async fn active_image_digests(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    if !args.is_empty() {
+        return Err("active-image-digests takes no arguments".into());
+    }
+    let dsn = std::env::var("ER_PG_DSN").map_err(|_| "ER_PG_DSN is required")?;
+    let client = er_server::pg::connect(&dsn).await?;
+    let mut digests = std::collections::BTreeSet::new();
+    for state in ["dispatching", "running", "canceling"] {
+        for job in er_entities::job::read::list(&client, None, None, Some(state), 1000).await? {
+            if let Some(digest) = job.image_digest {
+                digests.insert(digest);
+            }
+        }
+    }
+    for digest in digests {
+        println!("{digest}");
+    }
+    Ok(())
+}
+
 /// `er-server migrate [--plan [--json]] [--expect-additive]`: the control-plane
 /// schema, then the event triggers.
 ///
@@ -257,10 +284,7 @@ async fn migrate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut client = er_server::pg::connect(&dsn).await?;
 
     if opts.plans() {
-        let catalog = er_entities::catalog::catalog();
-        let relations = er_entity_diff::postgres_relations(&catalog);
-        let live = er_entity_diff::read_postgres_schema(&client, &relations).await?;
-        let plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
+        let plan = er_server::pg::complete_migration_plan(&client).await?;
         let hash = er_server::migrate_plan::control_catalog_hash();
         let verdict = er_server::migrate_plan::verdict(&plan);
 
@@ -292,12 +316,40 @@ async fn migrate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// `er-server migrate-tenants [--timeout-secs N]`: the per-tenant sweep.
+async fn migrate_contract(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [flag, expected] = args else {
+        return Err("migrate-contract requires --expect-image-digest sha256:<64 hex>".into());
+    };
+    if flag != "--expect-image-digest"
+        || expected
+            .strip_prefix("sha256:")
+            .is_none_or(|hex| hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err("migrate-contract requires --expect-image-digest sha256:<64 hex>".into());
+    }
+    let dsn =
+        std::env::var("ER_PG_DSN").map_err(|_| "ER_PG_DSN is required for migrate-contract")?;
+    let mut client = er_server::pg::connect(&dsn).await?;
+    if let Err(error) = er_server::pg::migrate_contract(&mut client, expected).await {
+        eprintln!(
+            "er-server migrate-contract: {}",
+            er_server::errfmt::chain(&error)
+        );
+        return Err("the post-retire schema contract could not be applied".into());
+    }
+    eprintln!("er-server: post-retire schema contract applied and constraints validated");
+    Ok(())
+}
+
+/// `er-server migrate-tenants [--plan] [--timeout-secs N]`: plan or apply the
+/// per-dataset sweep. Planning is read-only; applying defers busy datasets.
 async fn migrate_tenants(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut timeout_secs: u64 = 1800;
+    let mut plan_only = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--plan" => plan_only = true,
             "--timeout-secs" => {
                 timeout_secs = it
                     .next()
@@ -311,9 +363,20 @@ async fn migrate_tenants(args: &[String]) -> Result<(), Box<dyn std::error::Erro
     let dsn =
         std::env::var("ER_PG_DSN").map_err(|_| "ER_PG_DSN is required for migrate-tenants")?;
     let client = er_server::pg::connect(&dsn).await?;
+    if plan_only {
+        let report = er_server::schema::plan_tenant_migrations(&client).await?;
+        print!("{}", er_server::schema::render_report(&report));
+        let failed = report.iter().filter(|row| row.failed()).count();
+        if failed > 0 {
+            return Err(
+                format!("{failed} tenant(s) have a breaking or unreadable lake plan").into(),
+            );
+        }
+        return Ok(());
+    }
     let jobs = er_server::schema::enqueue_tenant_migrations(&client).await?;
     eprintln!(
-        "er-server migrate-tenants: {} active tenant(s) enqueued at lake catalog {}",
+        "er-server migrate-tenants: {} active dataset(s) enqueued at lake catalog {}",
         jobs.len(),
         &er_server::schema::lake_catalog_hash()[..12]
     );

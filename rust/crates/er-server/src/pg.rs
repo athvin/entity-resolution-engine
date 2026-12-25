@@ -56,6 +56,15 @@ pub enum SchemaError {
     /// writes the migration by hand; the next boot verifies the result.
     #[error("the control-plane schema needs a hand-written migration")]
     Reconcile(#[from] er_entity_diff::ReconcileError),
+    /// The concurrent index phase could not acquire its session lock.
+    #[error("acquiring the control-plane index-build lock timed out")]
+    IndexLockTimeout,
+    /// An online index read, statement, transaction, or ledger write failed.
+    #[error("applying an online control-plane index change")]
+    IndexPostgres(#[source] PgError),
+    /// An index name, relation, or constraint shape is unsafe to mutate.
+    #[error("refusing unsafe reconciliation of index {name}: {reason}")]
+    UnsafeIndex { name: String, reason: String },
     /// A contract fixup — one that removes something an older release still
     /// reads — was reached on a store that has no record of the release which
     /// stopped reading it. Running it would break whatever is still serving
@@ -69,57 +78,164 @@ pub enum SchemaError {
          and this store has no record of {after} — deploy that release first"
     )]
     ContractNotReady { fixup: String, after: String },
+    /// A database-backed worker still runs an unknown or older image.
+    #[error(
+        "{relation} {id} is active on image {actual:?}, not the retired-release build {expected}"
+    )]
+    BuildNotRetired {
+        relation: &'static str,
+        id: String,
+        actual: Option<String>,
+        expected: String,
+    },
 }
 
 /// Ensure the control-plane schema under the advisory-lock bootstrap (db.py
 /// `ensure_schema`): the API and dispatcher both ensure the schema at boot, and
-/// the drop-then-recreate index idiom deadlocks without serialization.
+/// schema changes serialize rather than racing each other.
 ///
-/// Two passes. The **baseline** replays every table's `CREATE TABLE IF NOT
-/// EXISTS` (+ indexes, the history prelude) so an empty database is provisioned
-/// whole. The **reconciler** then compares the live columns with the catalog
-/// compiled into this binary and applies what the baseline cannot — a column
-/// added to an existing table — recording each statement in
-/// `public.schema_migrations`; a breaking difference stops the boot with the
-/// list, never a half-migrated schema.
+/// Preflight reads the full column/trigger plan, constraint parity, and valid
+/// declared indexes. A current or ahead store skips baseline and index DDL, so an old
+/// binary cannot replace a newer history function. Otherwise the baseline
+/// provisions missing tables and the reconciler applies additive columns under
+/// the same advisory lock, recording each statement in
+/// `public.schema_migrations`; a breaking difference stops the boot. Missing,
+/// changed, and invalid indexes on existing tables are rebuilt concurrently
+/// outside a transaction, serialized by a session-scoped index-build advisory
+/// lock. Undeclared indexes are left alone unless an exact removal is approved.
+///
+/// # Errors
+/// A DDL / transaction error, or a breaking difference the reconciler refuses.
+const LOCK_TIMEOUT: &str = "5s";
+// Six booters recovering an aged store can queue behind legitimate DDL and
+// index work for more than fifteen seconds; twelve attempts bound that wait at
+// roughly one minute rather than failing a healthy concurrent deployment.
+const LOCK_ATTEMPTS: usize = 12;
+
+/// Ensure the control-plane schema with bounded lock waits and retries.
 ///
 /// # Errors
 /// A DDL / transaction error, or a breaking difference the reconciler refuses.
 pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
-    let tx = client.transaction().await?;
-    tx.execute(
-        "SELECT pg_advisory_xact_lock(hashtext('erserver.ensure_schema'), 0)",
-        &[],
-    )
-    .await?;
-    // The baseline replays CREATE OR REPLACE / IF NOT EXISTS DDL every boot;
-    // suppress the DDL ledger for the replay so boots don't spam it (real
-    // migrations and operator DDL never set this).
-    tx.batch_execute("SET LOCAL er.ddl_log_skip = 'on'").await?;
-    // A baseline statement can reference a column the live store does not have
-    // yet — a new index lands in the baseline the same release its column
-    // lands in the catalog, and the reconciler that ADDs the column runs
-    // AFTER this replay. `IF NOT EXISTS` only skips an existing index; on a
-    // live older store the CREATE still resolves its column list and fails
-    // with undefined_column. Those statements are deferred (under a savepoint,
-    // so the transaction survives) and replayed STRICTLY after the reconciler
-    // has added what they need. Any other error still fails the boot here.
-    let mut deferred: Vec<&str> = Vec::new();
-    for stmt in er_entities::schema::POSTGRES_BASELINE {
-        tx.batch_execute("SAVEPOINT baseline_stmt").await?;
-        match tx.batch_execute(stmt).await {
-            Ok(()) => {
-                tx.batch_execute("RELEASE SAVEPOINT baseline_stmt").await?;
+    ensure_schema_with_lock_timeout(client, LOCK_TIMEOUT).await
+}
+
+fn lock_timed_out(error: &SchemaError) -> bool {
+    if matches!(error, SchemaError::IndexLockTimeout) {
+        return true;
+    }
+    let (SchemaError::Postgres(error)
+    | SchemaError::IndexPostgres(error)
+    | SchemaError::Reconcile(er_entity_diff::ReconcileError::Postgres(error))) = error
+    else {
+        return false;
+    };
+    error.code() == Some(&tokio_postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+        || error.code() == Some(&tokio_postgres::error::SqlState::T_R_DEADLOCK_DETECTED)
+}
+
+/// Ensure the control-plane schema with an explicit lock timeout.
+///
+/// # Errors
+/// A DDL / transaction error, or a breaking difference the reconciler refuses.
+pub async fn ensure_schema_with_lock_timeout(
+    client: &mut Client,
+    timeout: &str,
+) -> Result<(), SchemaError> {
+    ensure_schema_with_approved_index_removals(client, timeout, &[]).await
+}
+
+/// Ensure the schema and explicitly approve drops of otherwise unowned indexes
+/// by `(relation, name)`. Normal boots pass no approvals: an undeclared live
+/// index may belong to a newer release during rollback and is left alone.
+///
+/// # Errors
+/// A DDL / transaction error, an unsafe approved removal, or a breaking schema
+/// difference the reconciler refuses.
+pub async fn ensure_schema_with_approved_index_removals(
+    client: &mut Client,
+    timeout: &str,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
+    for attempt in 1..=LOCK_ATTEMPTS {
+        match ensure_schema_once(client, timeout, approved_removals).await {
+            Ok(()) => return Ok(()),
+            Err(error) if lock_timed_out(&error) && attempt < LOCK_ATTEMPTS => {
+                tracing::warn!(attempt, "schema migration hit a retryable lock conflict");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_COLUMN) => {
-                tx.batch_execute("ROLLBACK TO SAVEPOINT baseline_stmt")
-                    .await?;
-                deferred.push(stmt);
-            }
-            Err(e) => return Err(e.into()),
+            Err(error) => return Err(error),
         }
     }
-    tx.commit().await?;
+    unreachable!("the lock retry loop returns on success or its final failure")
+}
+
+async fn ensure_schema_once(
+    client: &mut Client,
+    timeout: &str,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
+    client
+        .execute("SELECT set_config('lock_timeout', $1, false)", &[&timeout])
+        .await?;
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
+    let plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
+    let constraints_current = catalog
+        .for_store(er_entity_spec::Store::Postgres)
+        .into_iter()
+        .all(|entity| {
+            entity.columns.iter().all(|column| {
+                (column.accepted_values.is_none()
+                    || live.constraints.contains(&(
+                        entity.relation.clone(),
+                        column.name.clone(),
+                        "c".to_string(),
+                    )))
+                    && (column.references.is_none()
+                        || live.constraints.contains(&(
+                            entity.relation.clone(),
+                            column.name.clone(),
+                            "f".to_string(),
+                        )))
+            })
+        });
+    let existing_relations = live.columns.keys().cloned().collect();
+    let indexes_current =
+        postgres_index_plan(&live, &existing_relations, approved_removals)?.is_empty();
+    let mut deferred: Vec<&str> = Vec::new();
+    if !plan.is_empty() || !indexes_current || !constraints_current {
+        let tx = client.transaction().await?;
+        tx.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('erserver.ensure_schema'), 0)",
+            &[],
+        )
+        .await?;
+        // Suppress the DDL ledger for an idempotent baseline replay so a
+        // migration boot does not fill it with no-op events.
+        tx.batch_execute("SET LOCAL er.ddl_log_skip = 'on'").await?;
+        // A table constraint can reference a column the live store does not
+        // have yet. `IF NOT EXISTS` only skips an existing relation; on a live
+        // older store the statement still resolves its column list and fails
+        // with undefined_column. Defer those statements (under a savepoint, so
+        // the transaction survives) and replay them after the reconciler.
+        for stmt in er_entities::schema::POSTGRES_BASELINE {
+            tx.batch_execute("SAVEPOINT baseline_stmt").await?;
+            match tx.batch_execute(stmt).await {
+                Ok(()) => {
+                    tx.batch_execute("RELEASE SAVEPOINT baseline_stmt").await?;
+                }
+                Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_COLUMN) => {
+                    tx.batch_execute("ROLLBACK TO SAVEPOINT baseline_stmt")
+                        .await?;
+                    deferred.push(stmt);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        tx.commit().await?;
+    }
     // The reconciler's ADD COLUMNs are real migrations: ledgered, and visible
     // to the DDL event triggers.
     // Constraint surgery the reconciler would refuse (a SET NOT NULL against a
@@ -147,9 +263,8 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
             "the control-plane schema is ahead of this build"
         );
     }
-    // Baseline statements deferred above (indexes on columns the reconciler
-    // just added) replay strictly now — before the AfterReconcile fixups, so
-    // the new-named locks exist before the old-named ones are dropped.
+    // Baseline constraints deferred above replay strictly after the reconciler
+    // adds their columns, and before the AfterReconcile fixups.
     if !deferred.is_empty() {
         let tx = client.transaction().await?;
         // The SAME advisory lock every other phase takes. Without it this was
@@ -172,8 +287,11 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
         tx.commit().await?;
         tracing::info!(
             count = deferred.len(),
-            "baseline statements replayed after reconcile (new-column indexes)"
+            "baseline constraints replayed after reconcile (new columns)"
         );
+    }
+    if !indexes_current {
+        apply_indexes(client, &existing_relations, timeout, approved_removals).await?;
     }
     // Data work that needs the reconciler's ADD COLUMNs (backfills) runs after
     // it, and then the convergence ensures (every boot, not semantics-once).
@@ -192,6 +310,474 @@ pub async fn ensure_schema(client: &mut Client) -> Result<(), SchemaError> {
     // An org created by THIS boot's reconcile cannot exist (reconcile does
     // not create orgs), so one converge per boot is enough — but it is kept
     // idempotent so moving it never becomes a correctness question.
+    Ok(())
+}
+
+fn concurrent_index_sql(sql: &str) -> String {
+    if let Some(rest) = sql.strip_prefix("CREATE UNIQUE INDEX ") {
+        format!("CREATE UNIQUE INDEX CONCURRENTLY {rest}")
+    } else if let Some(rest) = sql.strip_prefix("CREATE INDEX ") {
+        format!("CREATE INDEX CONCURRENTLY {rest}")
+    } else {
+        sql.to_string()
+    }
+}
+
+#[derive(Debug)]
+enum IndexOperation {
+    Drop {
+        relation: String,
+        name: String,
+        concurrent: bool,
+    },
+    Create {
+        index: &'static er_entities::schema::PostgresIndex,
+        concurrent: bool,
+    },
+}
+
+impl IndexOperation {
+    fn relation(&self) -> &str {
+        match self {
+            Self::Drop { relation, .. } => relation,
+            Self::Create { index, .. } => index.relation,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Drop { name, .. } => name,
+            Self::Create { index, .. } => index.name,
+        }
+    }
+
+    fn concurrent(&self) -> bool {
+        match self {
+            Self::Drop { concurrent, .. } | Self::Create { concurrent, .. } => *concurrent,
+        }
+    }
+
+    fn sql(&self) -> String {
+        match self {
+            Self::Drop {
+                name, concurrent, ..
+            } => {
+                let concurrently = if *concurrent { "CONCURRENTLY " } else { "" };
+                let quoted = name.replace('"', "\"\"");
+                format!("DROP INDEX {concurrently}IF EXISTS public.\"{quoted}\";")
+            }
+            Self::Create { index, concurrent } => {
+                if *concurrent {
+                    concurrent_index_sql(index.sql)
+                } else {
+                    index.sql.to_string()
+                }
+            }
+        }
+    }
+}
+
+fn unsafe_index(name: &str, reason: impl Into<String>) -> SchemaError {
+    SchemaError::UnsafeIndex {
+        name: name.to_string(),
+        reason: reason.into(),
+    }
+}
+
+fn postgres_index_plan(
+    live: &er_entity_diff::LivePostgres,
+    existing_relations: &std::collections::BTreeSet<String>,
+    approved_removals: &[(&str, &str)],
+) -> Result<Vec<IndexOperation>, SchemaError> {
+    let mut names = std::collections::BTreeSet::new();
+    for index in er_entities::schema::POSTGRES_INDEXES {
+        if !names.insert(index.name) {
+            return Err(unsafe_index(
+                index.name,
+                "the catalog declares the name twice",
+            ));
+        }
+    }
+    for (_, name) in approved_removals {
+        if names.contains(name) {
+            return Err(unsafe_index(
+                name,
+                "an approved removal also names a declared index",
+            ));
+        }
+    }
+
+    let mut plan = Vec::new();
+    for index in er_entities::schema::POSTGRES_INDEXES {
+        let concurrent = existing_relations.contains(index.relation);
+        let Some(current) = live.indexes.get(index.name) else {
+            plan.push(IndexOperation::Create { index, concurrent });
+            continue;
+        };
+        if current.relation != index.relation {
+            return Err(unsafe_index(
+                index.name,
+                format!(
+                    "the live index belongs to {}, but the catalog declares it on {}",
+                    current.relation, index.relation
+                ),
+            ));
+        }
+        let wanted = er_entity_diff::normalize_postgres_index_definition(index.sql);
+        if current.valid && current.definition == wanted {
+            continue;
+        }
+        if current.constraint_backed {
+            return Err(unsafe_index(
+                index.name,
+                "the index backs a Postgres constraint",
+            ));
+        }
+        plan.push(IndexOperation::Drop {
+            relation: index.relation.to_string(),
+            name: index.name.to_string(),
+            concurrent,
+        });
+        plan.push(IndexOperation::Create { index, concurrent });
+    }
+
+    for (relation, name) in approved_removals {
+        let Some(current) = live.indexes.get(*name) else {
+            continue;
+        };
+        if current.relation != *relation {
+            return Err(unsafe_index(
+                name,
+                format!(
+                    "the approval names {relation}, but the live index belongs to {}",
+                    current.relation
+                ),
+            ));
+        }
+        if current.constraint_backed {
+            return Err(unsafe_index(
+                name,
+                "an approved removal cannot drop a constraint-backed index",
+            ));
+        }
+        plan.push(IndexOperation::Drop {
+            relation: (*relation).to_string(),
+            name: (*name).to_string(),
+            concurrent: existing_relations.contains(*relation),
+        });
+    }
+    Ok(plan)
+}
+
+/// The complete ordered deployment footprint, not only the catalog column diff.
+pub async fn complete_migration_plan(
+    client: &Client,
+) -> Result<er_entity_diff::MigrationPlan, SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
+    let existing_relations = live.columns.keys().cloned().collect();
+    let indexes = postgres_index_plan(&live, &existing_relations, &[])?;
+    let mut plan = er_entity_diff::plan_postgres_migration(&catalog, &live);
+    let mut mutations = Vec::new();
+
+    for entity in catalog.for_store(er_entity_spec::Store::Postgres) {
+        let columns = live.columns.get(&entity.relation);
+        for column in &entity.columns {
+            let column_present = columns.is_some_and(|columns| {
+                columns
+                    .iter()
+                    .any(|live_column| live_column.name == column.name)
+            });
+            for (contype, required) in [
+                ("c", column.accepted_values.is_some()),
+                ("f", column.references.is_some()),
+            ] {
+                if !required
+                    || live.constraints.contains(&(
+                        entity.relation.clone(),
+                        column.name.clone(),
+                        contype.to_string(),
+                    ))
+                {
+                    continue;
+                }
+                mutations.push(er_entity_diff::Mutation {
+                    phase: if column_present {
+                        er_entity_diff::MutationPhase::BeforeReconcile
+                    } else {
+                        er_entity_diff::MutationPhase::AfterReconcile
+                    },
+                    kind: er_entity_diff::MutationKind::Constraint,
+                    relation: format!("public.{}.{}", entity.relation, column.name),
+                    sql: format!("-- add {contype} constraint"),
+                    additive: true,
+                });
+            }
+        }
+    }
+    mutations.extend(
+        crate::fixups::manifest_entries(
+            client,
+            crate::fixups::Phase::BeforeReconcile,
+            false,
+            live.columns.contains_key("fixups"),
+        )
+        .await?,
+    );
+    for statement in &plan.statements {
+        mutations.push(er_entity_diff::Mutation {
+            phase: er_entity_diff::MutationPhase::Reconcile,
+            kind: if statement.relation.contains("history") {
+                er_entity_diff::MutationKind::Companion
+            } else {
+                er_entity_diff::MutationKind::Column
+            },
+            relation: statement.relation.clone(),
+            sql: statement.sql.clone(),
+            additive: true,
+        });
+    }
+    mutations.extend(
+        crate::fixups::manifest_entries(
+            client,
+            crate::fixups::Phase::AfterReconcile,
+            false,
+            live.columns.contains_key("fixups"),
+        )
+        .await?,
+    );
+    for operation in indexes {
+        mutations.push(er_entity_diff::Mutation {
+            phase: er_entity_diff::MutationPhase::OnlineIndexes,
+            kind: er_entity_diff::MutationKind::Index,
+            relation: operation.relation().to_string(),
+            sql: operation.sql(),
+            additive: true,
+        });
+    }
+    for phase in [
+        crate::fixups::Phase::BeforeReconcile,
+        crate::fixups::Phase::AfterReconcile,
+    ] {
+        mutations.extend(
+            crate::fixups::manifest_entries(
+                client,
+                phase,
+                true,
+                live.columns.contains_key("fixups"),
+            )
+            .await?,
+        );
+    }
+    mutations.push(er_entity_diff::Mutation {
+        phase: er_entity_diff::MutationPhase::Contract,
+        kind: er_entity_diff::MutationKind::Validation,
+        relation: "public.constraints".into(),
+        sql: "-- validate deferred constraints".into(),
+        additive: false,
+    });
+    mutations.sort_by_key(|mutation| mutation.phase);
+    plan.mutations = mutations;
+    Ok(plan)
+}
+
+async fn acquire_index_lock(client: &Client, timeout: &str) -> Result<(), SchemaError> {
+    let seconds: f64 = client
+        .query_one(
+            "SELECT EXTRACT(EPOCH FROM $1::text::interval)::float8",
+            &[&timeout],
+        )
+        .await?
+        .get(0);
+    let timeout = std::time::Duration::from_secs_f64(seconds.max(0.0));
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        // A failed TRY ends its implicit transaction immediately. A blocking
+        // pg_advisory_lock wait would retain a virtual transaction and can
+        // deadlock CREATE INDEX CONCURRENTLY through the advisory wait queue.
+        let acquired: bool = client
+            .query_one(
+                "SELECT pg_try_advisory_lock(hashtext('erserver.ensure_schema_indexes'), 0)",
+                &[],
+            )
+            .await?
+            .get(0);
+        if acquired {
+            return Ok(());
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(SchemaError::IndexLockTimeout);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50).min(deadline - now)).await;
+    }
+}
+
+fn index_phase(error: SchemaError) -> SchemaError {
+    match error {
+        SchemaError::Postgres(error) => SchemaError::IndexPostgres(error),
+        other => other,
+    }
+}
+
+async fn apply_indexes(
+    client: &mut Client,
+    existing_relations: &std::collections::BTreeSet<String>,
+    timeout: &str,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
+    acquire_index_lock(client, timeout)
+        .await
+        .map_err(index_phase)?;
+    let applied = apply_indexes_locked(client, existing_relations, approved_removals)
+        .await
+        .map_err(index_phase);
+    let unlocked = client
+        .execute(
+            "SELECT pg_advisory_unlock(hashtext('erserver.ensure_schema_indexes'), 0)",
+            &[],
+        )
+        .await;
+    match (applied, unlocked) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(SchemaError::IndexPostgres(error)),
+        (Ok(()), Ok(_)) => Ok(()),
+    }
+}
+
+async fn record_schema_statement(
+    client: &Client,
+    hash: &str,
+    relation: &str,
+    sql: &str,
+) -> Result<(), SchemaError> {
+    er_entities::schema_migration::create::record(
+        client,
+        &er_ids::new_v7(),
+        hash,
+        er_entity_diff::ledger_kind(true),
+        Some(&format!("public.{relation}")),
+        Some(sql),
+        &crate::schema::applied_by(),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn apply_indexes_locked(
+    client: &mut Client,
+    existing_relations: &std::collections::BTreeSet<String>,
+    approved_removals: &[(&str, &str)],
+) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let live = er_entity_diff::read_postgres_schema(client, &relations).await?;
+    let plan = postgres_index_plan(&live, existing_relations, approved_removals)?;
+    if plan.is_empty() {
+        return Ok(());
+    }
+    let hash = er_entity_diff::catalog_hash(&catalog, er_entity_spec::Store::Postgres);
+    let mut ordinary = Vec::new();
+    for operation in plan {
+        if operation.concurrent() {
+            let sql = operation.sql();
+            client.batch_execute(&sql).await?;
+            record_schema_statement(client, &hash, operation.relation(), &sql).await?;
+            tracing::info!(
+                relation = operation.relation(),
+                index = operation.name(),
+                "an online control-plane index change was applied"
+            );
+        } else {
+            ordinary.push(operation);
+        }
+    }
+    if ordinary.is_empty() {
+        return Ok(());
+    }
+    let tx = client.transaction().await?;
+    for operation in ordinary {
+        let sql = operation.sql();
+        tx.batch_execute(&sql).await?;
+        record_schema_statement(tx.client(), &hash, operation.relation(), &sql).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Run the destructive schema phase after the deploy has observed retirement.
+/// Database workers are checked here; serving pod identity is checked by the
+/// deploy script before it invokes this command.
+pub async fn migrate_contract(
+    client: &mut Client,
+    expected_image_digest: &str,
+) -> Result<(), SchemaError> {
+    ensure_schema(client).await?;
+    if let Some(row) = er_entities::job::read::active_image_mismatch(client, expected_image_digest)
+        .await?
+        .into_iter()
+        .next()
+    {
+        return Err(SchemaError::BuildNotRetired {
+            relation: "jobs",
+            id: row.id,
+            actual: row.image_digest,
+            expected: expected_image_digest.to_string(),
+        });
+    }
+    if let Some(row) =
+        er_entities::task_instance::read::active_image_mismatch(client, expected_image_digest)
+            .await?
+            .into_iter()
+            .next()
+    {
+        return Err(SchemaError::BuildNotRetired {
+            relation: "task_instances",
+            id: row.id,
+            actual: row.image_digest,
+            expected: expected_image_digest.to_string(),
+        });
+    }
+    crate::fixups::apply_contract_fixups(client).await?;
+    validate_not_valid_constraints(client).await
+}
+
+async fn validate_not_valid_constraints(client: &mut Client) -> Result<(), SchemaError> {
+    let catalog = er_entities::catalog::catalog();
+    let relations = er_entity_diff::postgres_relations(&catalog);
+    let rows = client
+        .query(
+            "SELECT c.conname::text AS name, t.relname::text AS relation \
+             FROM pg_constraint c \
+             JOIN pg_class t ON t.oid = c.conrelid \
+             JOIN pg_namespace n ON n.oid = t.relnamespace \
+             WHERE n.nspname = 'public' AND t.relname = ANY($1) \
+               AND c.contype IN ('c', 'f') AND NOT c.convalidated \
+             ORDER BY t.relname, c.conname",
+            &[&relations],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let hash = er_entity_diff::catalog_hash(&catalog, er_entity_spec::Store::Postgres);
+    for row in rows {
+        let name: String = row.get("name");
+        let relation: String = row.get("relation");
+        let relation_ident = relation.replace('"', "\"\"");
+        let name_ident = name.replace('"', "\"\"");
+        let sql = format!(
+            "ALTER TABLE public.\"{relation_ident}\" VALIDATE CONSTRAINT \"{name_ident}\";"
+        );
+        client.batch_execute(&sql).await?;
+        record_schema_statement(client, &hash, &relation, &sql).await?;
+        tracing::info!(
+            relation,
+            constraint = name,
+            "a deferred schema constraint was validated"
+        );
+    }
     Ok(())
 }
 
@@ -449,20 +1035,39 @@ pub async fn mark(client: &impl GenericClient, job_id: &str, state: &str) -> Res
     Ok(())
 }
 
-/// Requeue a failed/canceled job (`queue.py` `resume_job`): back to `queued`
-/// with `not_before = now()` and `finished_at` cleared. The whole job re-runs;
-/// resuming PART of one is the task ledger's job, through clear. Returns
-/// `true` iff a resumable row changed; `false` (→ 409) for any other state.
+/// Enqueue a fresh planning attempt for a failed/canceled job. The terminal
+/// row and its accepted graph stay historical; the new job is planned by the
+/// current dispatcher. Returns the replacement id iff the terminal row was resumable.
 ///
 /// # Errors
-/// Propagates the update error.
+/// Propagates the read or enqueue error.
 pub async fn resume_job(
     client: &impl GenericClient,
     org_id: &str,
     job_id: &str,
-) -> Result<bool, PgError> {
-    let n = er_entities::job::update::resume(client, org_id, job_id).await?;
-    Ok(n == 1)
+) -> Result<Option<String>, PgError> {
+    let Some(job) = er_entities::job::read::by_id(client, org_id, job_id)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    if !matches!(job.state.as_str(), "failed" | "canceled") {
+        return Ok(None);
+    }
+    let replacement = enqueue(
+        client,
+        &job.org_id,
+        job.dataset_id.as_deref(),
+        &job.kind,
+        job.priority,
+        None,
+        Some(&job.params),
+        Provenance::actor(job.created_by.as_deref().unwrap_or("operator")),
+    )
+    .await?;
+    Ok(Some(replacement.id))
 }
 
 /// One job by id scoped to an org (`None` if absent / another org's).
@@ -2053,12 +2658,16 @@ pub async fn due_schedules(
     er_entities::schedule::read::due(client).await
 }
 
-/// Stamp `last_enqueued_at` after a tick enqueued this schedule's job.
+/// Advance a schedule's durable cursor through its logical firing minute.
 ///
 /// # Errors
 /// Propagates the update error.
-pub async fn mark_schedule_enqueued(client: &Client, schedule_id: &str) -> Result<(), PgError> {
-    er_entities::schedule::update::mark_enqueued(client, schedule_id).await?;
+pub async fn mark_schedule_enqueued(
+    client: &Client,
+    schedule_id: &str,
+    fired_at: chrono::DateTime<chrono::Utc>,
+) -> Result<(), PgError> {
+    er_entities::schedule::update::mark_enqueued(client, fired_at, schedule_id).await?;
     Ok(())
 }
 
@@ -2149,7 +2758,7 @@ pub async fn list_webhooks(
 /// # Errors
 /// Propagates the query error.
 pub async fn webhooks_for_delivery(
-    client: &Client,
+    client: &impl tokio_postgres::GenericClient,
     org_id: &str,
     dataset_id: Option<&str>,
     event_type: &str,

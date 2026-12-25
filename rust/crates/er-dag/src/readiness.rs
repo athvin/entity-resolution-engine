@@ -1,5 +1,5 @@
 //! The readiness evaluator (§5.3): a table-driven pure function over the
-//! compiled edges and the rows' states. SQL records its verdicts (the guarded
+//! graph's edges and the rows' states. SQL records its verdicts (the guarded
 //! `mark_scheduled` and `propagate` statements); this is the authority.
 
 use crate::assembly::Dag;
@@ -167,11 +167,7 @@ pub enum PassAction {
 /// failure deadens a chain in one sweep (§5.3).
 #[must_use]
 pub fn pass(dag: &Dag, states: &[TaskState]) -> Vec<(usize, PassAction)> {
-    assert_eq!(
-        states.len(),
-        dag.nodes.len(),
-        "one live state per compiled node"
-    );
+    assert_eq!(states.len(), dag.nodes.len(), "one live state per DAG node");
     let mut effective: Vec<TaskState> = states.to_vec();
     let mut actions = Vec::new();
     for (idx, node) in dag.nodes.iter().enumerate() {
@@ -209,11 +205,7 @@ pub enum SettleVerdict {
 /// any is stop-like and none failure-like, else `succeeded`.
 #[must_use]
 pub fn settle(dag: &Dag, states: &[TaskState]) -> SettleVerdict {
-    assert_eq!(
-        states.len(),
-        dag.nodes.len(),
-        "one live state per compiled node"
-    );
+    assert_eq!(states.len(), dag.nodes.len(), "one live state per DAG node");
     for (idx, state) in states.iter().enumerate() {
         if state.is_terminal() {
             continue;

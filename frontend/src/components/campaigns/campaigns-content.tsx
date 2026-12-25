@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Megaphone, Trash2 } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,16 +112,11 @@ export function CampaignsContent({ org }: { org: string }) {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4 lg:gap-6"
+      className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 lg:gap-6"
       data-testid="campaigns-page"
     >
       <PageHeader
-        title={
-          <span className="flex items-center gap-2">
-            <Megaphone className="size-5" />
-            Campaigns
-          </span>
-        }
+        title="Campaigns"
         description="Saved segments of your golden records, ready to export."
       />
 
@@ -206,7 +201,7 @@ export function CampaignsContent({ org }: { org: string }) {
           <CardContent className="overflow-x-auto p-0">
             <table className="w-full min-w-[32rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="px-4 py-2.5 font-medium">Segment</th>
                   <th className="px-4 py-2.5 font-medium">Filter</th>
                   <th className="px-4 py-2.5 font-medium">By</th>

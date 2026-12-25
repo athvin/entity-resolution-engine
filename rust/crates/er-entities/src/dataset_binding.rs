@@ -90,6 +90,31 @@ impl DatasetBinding {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            connection_id: row.try_get("connection_id")?,
+            direction: row.try_get("direction")?,
+            source: row.try_get("source")?,
+            read_spec: row.try_get("read_spec")?,
+            cadence: row.try_get("cadence")?,
+            schedule_id: row.try_get("schedule_id")?,
+            result_kinds: row.try_get("result_kinds")?,
+            format: row.try_get("format")?,
+            delivery_trigger: row.try_get("delivery_trigger")?,
+            path_template: row.try_get("path_template")?,
+            last_polled_at: row.try_get("last_polled_at")?,
+            active: row.try_get("active")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -198,28 +223,11 @@ ORDER BY created_at, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::DatasetBinding {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                connection_id: row.get("connection_id"),
-                direction: row.get("direction"),
-                source: row.get("source"),
-                read_spec: row.get("read_spec"),
-                cadence: row.get("cadence"),
-                schedule_id: row.get("schedule_id"),
-                result_kinds: row.get("result_kinds"),
-                format: row.get("format"),
-                delivery_trigger: row.get("delivery_trigger"),
-                path_template: row.get("path_template"),
-                last_polled_at: row.get("last_polled_at"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::DatasetBinding::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// One active binding, scoped by dataset: another dataset's binding id reads as absent, which the handler turns into a 404.
@@ -262,28 +270,11 @@ WHERE dataset_id = $1 AND id = $2 AND active
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::DatasetBinding {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                connection_id: row.get("connection_id"),
-                direction: row.get("direction"),
-                source: row.get("source"),
-                read_spec: row.get("read_spec"),
-                cadence: row.get("cadence"),
-                schedule_id: row.get("schedule_id"),
-                result_kinds: row.get("result_kinds"),
-                format: row.get("format"),
-                delivery_trigger: row.get("delivery_trigger"),
-                path_template: row.get("path_template"),
-                last_polled_at: row.get("last_polled_at"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::DatasetBinding::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A dataset's active bindings, oldest first.
@@ -325,28 +316,11 @@ ORDER BY created_at, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::DatasetBinding {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                connection_id: row.get("connection_id"),
-                direction: row.get("direction"),
-                source: row.get("source"),
-                read_spec: row.get("read_spec"),
-                cadence: row.get("cadence"),
-                schedule_id: row.get("schedule_id"),
-                result_kinds: row.get("result_kinds"),
-                format: row.get("format"),
-                delivery_trigger: row.get("delivery_trigger"),
-                path_template: row.get("path_template"),
-                last_polled_at: row.get("last_polled_at"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::DatasetBinding::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Every live S3 source binding with its connection's settings: the dispatcher's S3 ingress sweep (#1606). Cross-org by design — the sweep is the system's, and each row carries the org and dataset its delivery lands in.

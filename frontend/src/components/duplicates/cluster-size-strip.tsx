@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from "react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { FeaturePanel } from "@/components/ui/feature-panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { sizeBands, type ClusterSize } from "@/lib/domain/distributions";
 import { useDistributions } from "@/lib/query/distributions";
@@ -35,16 +35,19 @@ export function ClusterSizeBody({ sizes }: { sizes: readonly ClusterSize[] }) {
   const most = Math.max(...bands.map((band) => band.entities), 1);
   return (
     <div className="flex flex-col gap-4">
-      <ol className="grid grid-cols-5 items-end gap-2 sm:gap-4" data-testid="cluster-sizes">
+      <ol className="grid grid-cols-5 items-start gap-2 sm:gap-4" data-testid="cluster-sizes">
         {bands.map((band) => (
           <li
             key={band.label}
             className="flex min-w-0 flex-col gap-1.5"
             data-testid={`cluster-size-${band.label}`}
           >
-            <span className="bg-muted relative block h-16 rounded-sm" aria-hidden="true">
+            <span
+              className="bg-foreground/10 relative block h-28 overflow-hidden rounded-xl"
+              aria-hidden="true"
+            >
               <span
-                className="bg-foreground/70 absolute inset-x-0 bottom-0 h-(--bar-h) rounded-sm"
+                className="from-brand to-brand-ink absolute inset-x-0 bottom-0 h-(--bar-h) rounded-xl bg-linear-to-t"
                 style={
                   {
                     // A floor so a real-but-small tail is still visible as one.
@@ -73,28 +76,35 @@ export function ClusterSizeBody({ sizes }: { sizes: readonly ClusterSize[] }) {
 export function ClusterSizeStrip({ org }: { org: string }) {
   const ds = useDatasetSlug();
   const distributions = useDistributions(org, ds);
+  const groups = distributions.data
+    ? sizeBands(distributions.data.cluster_sizes).bands.reduce(
+        (sum, band) => sum + band.entities,
+        0,
+      )
+    : undefined;
   return (
-    <Card data-testid="cluster-size-strip">
-      <CardHeader className="p-4 pb-1 lg:p-6 lg:pb-2">
-        <CardTitle className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
-          How big the groups are
-        </CardTitle>
-        <CardDescription>
-          Most groups are pairs. A long tail is where an over-broad rule shows: one wrong link joins
-          two groups into a bigger one.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-4 pt-2 lg:p-6 lg:pt-2">
-        {distributions.isPending ? (
-          <Skeleton className="h-24 w-full" />
-        ) : distributions.isError ? (
-          <p className="text-negative text-sm" role="alert" data-testid="cluster-sizes-error">
-            The group sizes could not be read.
+    <FeaturePanel
+      title="How big the groups are"
+      description="Most should be pairs. Very large groups can mean a matching rule is too loose."
+      figure={
+        groups !== undefined && (
+          <p className="text-6xl leading-none font-light tracking-tight tabular-nums lg:text-7xl">
+            {count(groups)}
           </p>
-        ) : (
-          <ClusterSizeBody sizes={distributions.data.cluster_sizes} />
-        )}
-      </CardContent>
-    </Card>
+        )
+      }
+      finding={groups !== undefined && (groups === 1 ? "duplicate group" : "duplicate groups")}
+      data-testid="cluster-size-strip"
+    >
+      {distributions.isPending ? (
+        <Skeleton className="h-40 w-full" />
+      ) : distributions.isError ? (
+        <p className="text-negative text-sm" role="alert" data-testid="cluster-sizes-error">
+          The group sizes could not be read.
+        </p>
+      ) : (
+        <ClusterSizeBody sizes={distributions.data.cluster_sizes} />
+      )}
+    </FeaturePanel>
   );
 }

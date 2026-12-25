@@ -3020,6 +3020,10 @@ function datasetsFor(state, orgName) {
   return state.datasets[orgName];
 }
 
+const PRICING = JSON.parse(
+  readFileSync(new URL("../../src/lib/pricing/reference.json", import.meta.url), "utf8"),
+);
+
 const server = http.createServer((req, res) => {
   void (async () => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
@@ -3033,6 +3037,22 @@ const server = http.createServer((req, res) => {
     // that has nothing to do with the code under test. The real handler reports
     // its backing store, so this does too.
     if (path === "/readyz") return send(res, 200, { ready: true, store: "mock", reason: null });
+
+    // ---- the public price estimate: the record count alone sets the price ---
+    // Answered before the credential check, as the real route is. The figures
+    // are the ones er-server publishes in reference.json; it computes no savings.
+    if (path === "/api/pricing/estimate" && req.method === "POST") {
+      const { quote } = await readBody(req);
+      if (!quote) return send(res, 200, { quote: null, savings: null });
+      const { records, term: selected, support } = quote;
+      const example = PRICING.exampleQuotes.find((row) => records <= row.records);
+      return send(res, 200, {
+        quote: example
+          ? { ...(support ? example.supported : example.base), records, selected }
+          : { status: "contact-sales", records, selected },
+        savings: null,
+      });
+    }
 
     // ---- the mock Google (ERWEB_OIDC_GOOGLE_ISSUER points here, #1399) ------
     if (path.startsWith("/oidc/") && (await handleOidc(req, res, url, PORT))) return;
@@ -6006,8 +6026,8 @@ const server = http.createServer((req, res) => {
         (state.connections[match[1]] ?? []).filter((c) => c.active),
       );
     }
-    // Who an S3 connection's role trusts (#1662): the deployment's account,
-    // narrowed to its roles. Before the `{connection_id}` route below, which
+    // Who an S3 connection's role trusts (#1848): the deployment's one
+    // connector role. Before the `{connection_id}` route below, which
     // would otherwise read `aws-principal` as an id — er-server's router
     // prefers the static segment the same way.
     if (
@@ -6015,8 +6035,8 @@ const server = http.createServer((req, res) => {
       req.method === "GET"
     ) {
       return send(res, 200, {
-        principal: "arn:aws:iam::123456789012:root",
-        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-*",
+        principal: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
+        principal_arn_like: "arn:aws:iam::123456789012:role/er-dev-connector-pod",
       });
     }
     if ((match = /^\/v1\/orgs\/([^/]+)\/connections$/.exec(path)) && req.method === "POST") {

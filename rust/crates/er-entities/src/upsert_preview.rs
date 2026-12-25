@@ -114,6 +114,34 @@ impl UpsertPreview {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            dataset_id: row.try_get("dataset_id")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            object: row.try_get("object")?,
+            entity_id: row.try_get("entity_id")?,
+            external_id_field: row.try_get("external_id_field")?,
+            external_id_value: row.try_get("external_id_value")?,
+            anchor_record_key: row.try_get("anchor_record_key")?,
+            fields: row.try_get("fields")?,
+            fingerprint: row.try_get("fingerprint")?,
+            lake_snapshot: row.try_get("lake_snapshot")?,
+            origin_run_id: row.try_get("origin_run_id")?,
+            upsert_policy_id: row.try_get("upsert_policy_id")?,
+            status: row.try_get("status")?,
+            decided_by: row.try_get("decided_by")?,
+            decided_at: row.try_get("decided_at")?,
+            decision_reason: row.try_get("decision_reason")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -181,31 +209,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, e
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -235,31 +243,11 @@ WHERE id = $1 AND org_id = $2 AND dataset_id = $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// A page of a dataset's upsert previews, optionally one state.
@@ -295,31 +283,11 @@ LIMIT $5
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Approved upserts no apply has begun, oldest first.
@@ -350,31 +318,11 @@ LIMIT $3
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 
@@ -425,31 +373,11 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, e
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// Supersede an entity's other planned upserts for one object.
@@ -495,30 +423,10 @@ RETURNING id, org_id, dataset_id, salesforce_connection_id, object, entity_id, e
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::UpsertPreview {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                dataset_id: row.get("dataset_id"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                object: row.get("object"),
-                entity_id: row.get("entity_id"),
-                external_id_field: row.get("external_id_field"),
-                external_id_value: row.get("external_id_value"),
-                anchor_record_key: row.get("anchor_record_key"),
-                fields: row.get("fields"),
-                fingerprint: row.get("fingerprint"),
-                lake_snapshot: row.get("lake_snapshot"),
-                origin_run_id: row.get("origin_run_id"),
-                upsert_policy_id: row.get("upsert_policy_id"),
-                status: row.get("status"),
-                decided_by: row.get("decided_by"),
-                decided_at: row.get("decided_at"),
-                decision_reason: row.get("decision_reason"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::UpsertPreview::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }

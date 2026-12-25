@@ -69,6 +69,29 @@ impl Connection {
             "updated_at",
         ]
     }
+
+    /// Decode a control-plane row, returning an error for missing or incompatible columns.
+    pub fn from_postgres_row(
+        row: &::tokio_postgres::Row,
+    ) -> ::std::result::Result<Self, ::tokio_postgres::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org_id: row.try_get("org_id")?,
+            name: row.try_get("name")?,
+            display_name: row.try_get("display_name")?,
+            provider: row.try_get("provider")?,
+            directions: row.try_get("directions")?,
+            settings: row.try_get("settings")?,
+            salesforce_connection_id: row.try_get("salesforce_connection_id")?,
+            secret_ref: row.try_get("secret_ref")?,
+            last_checked_at: row.try_get("last_checked_at")?,
+            last_check_ok: row.try_get("last_check_ok")?,
+            last_check_detail: row.try_get("last_check_detail")?,
+            active: row.try_get("active")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
 }
 
 pub mod create {
@@ -192,26 +215,11 @@ WHERE org_id = $1 AND id = $2 AND active
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Connection {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                provider: row.get("provider"),
-                directions: row.get("directions"),
-                settings: row.get("settings"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                secret_ref: row.get("secret_ref"),
-                last_checked_at: row.get("last_checked_at"),
-                last_check_ok: row.get("last_check_ok"),
-                last_check_detail: row.get("last_check_detail"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Connection::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 
     /// How many S3 connections, in any org and active or retired, hold this external id (#1767). More than one means a caller supplied it as a copy of another connection's id, which is the confused deputy, so no connection holding it is used to assume a role. Counted across orgs and retired rows on purpose: a connection is never hard-deleted, so every id this system ever stored is here.
@@ -288,26 +296,11 @@ ORDER BY created_at, id
         let __entered = __span.enter();
         let rows = ::er_span::check(&__span, __result)?;
         ::er_span::rows(&__span, rows.len() as u64);
-        Ok(rows
+        let decoded = rows
             .iter()
-            .map(|row| super::Connection {
-                id: row.get("id"),
-                org_id: row.get("org_id"),
-                name: row.get("name"),
-                display_name: row.get("display_name"),
-                provider: row.get("provider"),
-                directions: row.get("directions"),
-                settings: row.get("settings"),
-                salesforce_connection_id: row.get("salesforce_connection_id"),
-                secret_ref: row.get("secret_ref"),
-                last_checked_at: row.get("last_checked_at"),
-                last_check_ok: row.get("last_check_ok"),
-                last_check_detail: row.get("last_check_detail"),
-                active: row.get("active"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
-            })
-            .collect())
+            .map(|row| super::Connection::from_postgres_row(row))
+            .collect();
+        ::er_span::check(&__span, decoded)
     }
 }
 

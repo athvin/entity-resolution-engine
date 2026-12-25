@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -59,6 +60,45 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
 
   return (
     <header className="bg-background/95 sticky top-0 z-40 flex h-14 items-center gap-1 border-b px-2 backdrop-blur sm:gap-2 sm:px-4">
+      {/* The product's own mark, in the corner above the menu. From lg it takes
+          the rail's width, so the switchers start where the page does; on a
+          phone it is the icon alone, which leaves them their room. */}
+      <Link
+        href={`/${org}/${ds}/dashboard`}
+        aria-label="DupeZero, go to dashboard"
+        className="focus-visible:ring-ring inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:outline-none sm:justify-start sm:px-2 lg:w-52.5"
+        data-testid="app-logo"
+      >
+        <Image
+          src="/brand/dupezero-icon-on-light.svg"
+          alt=""
+          width={28}
+          height={28}
+          className="size-7 sm:hidden dark:hidden"
+        />
+        <Image
+          src="/brand/dupezero-icon-on-dark.svg"
+          alt=""
+          width={28}
+          height={28}
+          className="hidden size-7 max-sm:dark:block"
+        />
+        <Image
+          src="/brand/dupezero-logo-on-light.svg"
+          alt=""
+          width={118}
+          height={30}
+          className="hidden h-7.5 w-auto sm:block dark:hidden"
+        />
+        <Image
+          src="/brand/dupezero-logo-on-dark.svg"
+          alt=""
+          width={118}
+          height={30}
+          className="hidden h-7.5 w-auto sm:dark:block"
+        />
+      </Link>
+
       {/* Org switcher (or a plain label when the user belongs to just this org). */}
       {memberships.length > 1 ? (
         <DropdownMenu>
@@ -70,7 +110,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
               aria-label={`Switch workspace, ${org}`}
               data-testid="org-switcher"
             >
-              <Building2 className="size-4" />
+              <Building2 className="size-4 max-sm:hidden" />
               <span className="truncate">{org}</span>
               <ChevronsUpDown className="text-muted-foreground hidden size-3 sm:block" />
             </Button>
@@ -96,7 +136,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
           className="flex min-w-0 items-center gap-2 px-2 text-sm font-semibold"
           data-testid="org-label"
         >
-          <Building2 className="size-4" />
+          <Building2 className="size-4 max-sm:hidden" />
           <span className="truncate">{org}</span>
         </span>
       )}
@@ -117,7 +157,7 @@ export function TopBar({ org, user, memberships, impersonating, onOpenPalette }:
             data-testid="dataset-switcher"
             data-tour="dataset-switcher"
           >
-            <Layers className="size-4" />
+            <Layers className="size-4 max-sm:hidden" />
             <span className="truncate">{ds}</span>
             <ChevronsUpDown className="text-muted-foreground hidden size-3 sm:block" />
           </Button>

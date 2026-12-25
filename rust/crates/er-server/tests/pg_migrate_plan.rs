@@ -22,25 +22,31 @@
 //! | `migrate --expect-additive` | 3 | absent — nothing written |
 //! | `migrate` | 1 | **created** — phase 1 committed |
 //!
-//! The phases are exercised through `pg::ensure_schema` and the planner
-//! directly rather than by shelling out to the binary: the test binary IS the
-//! library, and spawning `er-server` would need a built artifact on PATH.
+//! The phases exercise `pg::ensure_schema`, the planner, an HTTP request and
+//! the real multicall binary's `--plan` / `--expect-additive` paths.
 //!
 //! ONE test with sequential phases (the file-level rule `pg_serial.rs` checks).
 
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
 use er_server::migrate_plan::{Verdict, verdict};
-use er_server::pg;
+use er_server::{AppState, app, pg};
+use tower::ServiceExt;
 
 use crate::common;
 
+fn migrate(dsn: &str, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_er-server"))
+        .arg("migrate")
+        .args(args)
+        .env("ER_PG_DSN", dsn)
+        .output()
+        .expect("running er-server migrate")
+}
+
 /// The planner over the live store, as `er-server migrate --plan` runs it.
 async fn plan_now(client: &tokio_postgres::Client) -> er_entity_diff::MigrationPlan {
-    let catalog = er_entities::catalog::catalog();
-    let relations = er_entity_diff::postgres_relations(&catalog);
-    let live = er_entity_diff::read_postgres_schema(client, &relations)
-        .await
-        .expect("reading the live schema");
-    er_entity_diff::plan_postgres_migration(&catalog, &live)
+    pg::complete_migration_plan(client).await.unwrap()
 }
 
 async fn table_exists(client: &tokio_postgres::Client, name: &str) -> bool {
@@ -74,6 +80,22 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
         "an empty store has statements to apply"
     );
     assert!(plan.breaking.is_empty(), "a fresh store is never breaking");
+    for kind in [
+        er_entity_diff::MutationKind::Companion,
+        er_entity_diff::MutationKind::Index,
+        er_entity_diff::MutationKind::Fixup,
+        er_entity_diff::MutationKind::Validation,
+    ] {
+        assert!(
+            plan.mutations.iter().any(|mutation| mutation.kind == kind),
+            "the complete manifest is missing {kind:?}"
+        );
+    }
+    assert!(
+        plan.mutations
+            .windows(2)
+            .all(|pair| pair[0].phase <= pair[1].phase)
+    );
     let tables: i64 = client
         .query_one(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'",
@@ -86,7 +108,19 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
 
     // ---- phase 2: applied, it plans as current -----------------------------
     pg::ensure_schema(&mut client).await.unwrap();
-    assert_eq!(verdict(&plan_now(&client).await), Verdict::Current);
+    let current = plan_now(&client).await;
+    assert_eq!(verdict(&current), Verdict::Current);
+    assert!(
+        current.mutations.iter().all(|mutation| mutation.additive
+            || mutation.phase == er_entity_diff::MutationPhase::Contract)
+    );
+    assert!(
+        !current.mutations.iter().any(|mutation| {
+            mutation.kind == er_entity_diff::MutationKind::Fixup
+                && mutation.phase != er_entity_diff::MutationPhase::Contract
+        }),
+        "applied safe fixups must not reappear as pending work"
+    );
 
     // ---- phase 3: a retype is breaking, and an extra column is not ---------
     //
@@ -105,6 +139,34 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
         "an ahead column must not make a plan unsafe"
     );
     assert_eq!(ahead_plan.ahead.len(), 1, "and it must still be REPORTED");
+
+    pg::ensure_org(&client, "acme", "/tmp/acme.yaml")
+        .await
+        .unwrap();
+    let old_server = app(AppState::with_pg("operator".into(), dsn.clone()));
+    let response = old_server
+        .oneshot(
+            Request::get("/v1/orgs")
+                .header(header::AUTHORIZATION, "Bearer operator")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "the old colour keeps serving after an additive migration"
+    );
+    let old_plan = migrate(&dsn, &["--plan", "--json"]);
+    assert!(
+        old_plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&old_plan.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&old_plan.stdout).unwrap();
+    assert_ne!(report["verdict"], "breaking");
+    assert_eq!(report["ahead"][0]["severity"], "ahead");
 
     client
         .batch_execute("ALTER TABLE public.orgs ALTER COLUMN max_concurrent_jobs TYPE integer")
@@ -134,6 +196,13 @@ async fn a_breaking_plan_reports_without_touching_the_store() {
     assert!(
         !mixed.statements.is_empty(),
         "the plan still lists the safe half it is refusing to apply piecemeal"
+    );
+    let preflight = migrate(&dsn, &["--expect-additive"]);
+    assert_eq!(
+        preflight.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&preflight.stderr)
     );
     assert!(
         !table_exists(&client, "webhooks").await,

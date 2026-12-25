@@ -1347,23 +1347,23 @@ impl Task<Session> for ExportResults {
     }
 }
 
-/// Deliver a run's results to a destination (#1607): per kind, the export
-/// writer's artifact at the run's snapshot, through the transport to the
-/// customer's storage. Read-only on the lake, so no `reconcile_schema`.
+/// Stage a run's results for delivery (#1607, #1848): per kind, the export
+/// writer's artifact at the run's snapshot, written to the staging location
+/// the plan names — the export location under the tenant's own area — and
+/// nowhere else. Read-only on the lake, so no `reconcile_schema`.
 ///
-/// A kind that fails is an OUTCOME, not a task failure: the report carries it
-/// to `settle_delivery`, which journals it. Only a fault before any kind is
-/// attempted (no runtime) fails the task itself. A refusal by the destination
-/// stops the rest — every later kind would be refused the same way, and
-/// hammering a role the customer has not trusted yet helps nobody.
+/// This pod evaluates tenant SQL, so it holds no way into a customer's
+/// account: the connector sends what it staged (`push_delivery`). A kind that
+/// cannot be written is an OUTCOME, not a task failure: the report carries it
+/// through the push to `settle_delivery`, which journals it.
 #[derive(Default)]
-pub struct DeliverResults;
+pub struct StageDelivery;
 
-impl Task<Session> for DeliverResults {
-    const NAME: &'static str = "deliver_results";
+impl Task<Session> for StageDelivery {
+    const NAME: &'static str = "stage_delivery";
     const VERSION: u32 = 1;
     type Input = (Plan<crate::result_delivery::DeliveryPlan>,);
-    type Output = Plan<crate::result_delivery::DeliveryReport>;
+    type Output = Plan<crate::result_delivery::StagedReport>;
     const WRITES_LAKE: bool = false;
 
     fn run(
@@ -1371,9 +1371,7 @@ impl Task<Session> for DeliverResults {
         ctx: &mut TaskCtx<'_, Session>,
         (plan,): Self::Input,
     ) -> Result<Outcome<Self::Output>, TaskError> {
-        use crate::result_delivery::{
-            Failure, FailureClass, ItemOutcome, ItemState, S3Transport, deliver, write_artifact,
-        };
+        use crate::result_delivery::{StagedItem, StagedReport, StagedState, stage_artifact};
         let plan = plan.0;
         let entity_type = if ctx
             .order
@@ -1386,68 +1384,37 @@ impl Task<Session> for DeliverResults {
         } else {
             er_config::EntityType::Person
         };
-        // The pod's work is otherwise synchronous DuckDB; the S3 client is
-        // async, so it gets a runtime of its own for the calls.
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| {
-                TaskError::Failed(er_errors::ErError::stage_failure(format!(
-                    "building the delivery runtime: {e}"
-                )))
-            })?;
-        let settings = plan.destination.settings();
-        // The plan was refused at planning if its id was not one this system
-        // generated; the client builder refuses it again here (#1767).
-        let client = runtime
-            .block_on(crate::connections::s3_client(
-                &settings,
-                "er-result-delivery",
-            ))
-            .map_err(|refusal| TaskError::Failed(er_errors::ErError::precondition(refusal)))?;
-        let transport = S3Transport::new(client, &plan.destination.bucket, &settings.role_arn);
-        let mut report = crate::result_delivery::DeliveryReport::default();
-        let mut refused: Option<Failure> = None;
+        let mut report = StagedReport::default();
         for item in &plan.items {
-            let state = if let Some(failure) = &refused {
-                ItemState::Failed {
-                    failure: failure.clone(),
-                }
-            } else {
-                let session = ctx.session;
-                let delivered = runtime.block_on(deliver(&transport, &plan, item, || {
-                    write_artifact(
-                        session,
-                        entity_type,
-                        &item.kind,
-                        &plan.format,
-                        plan.snapshot,
-                        &plan.run_id,
-                        &item.delivery_id,
-                        crate::read::MAX_LIMIT,
-                        crate::exports::MAX_ROWS,
-                    )
-                }));
-                match delivered {
-                    Ok(state) => state,
-                    Err(failure) => {
-                        if failure.class == FailureClass::Access {
-                            refused = Some(failure.clone());
-                        }
-                        ItemState::Failed { failure }
-                    }
-                }
+            let state = match stage_artifact(
+                ctx.session,
+                entity_type,
+                item,
+                &plan.format,
+                plan.snapshot,
+                &plan.run_id,
+                crate::read::MAX_LIMIT,
+                crate::exports::MAX_ROWS,
+            ) {
+                Ok(artifact) => StagedState::Staged {
+                    rows: artifact.rows,
+                    bytes: artifact.bytes,
+                    sha256: artifact.sha256,
+                },
+                Err(failure) => StagedState::Failed { failure },
             };
-            report.items.push(ItemOutcome {
+            report.items.push(StagedItem {
                 delivery_id: item.delivery_id.clone(),
-                kind: item.kind.clone(),
-                key: item.key.clone(),
                 state,
             });
         }
-        let failed = report.failures().count();
+        let failed = report
+            .items
+            .iter()
+            .filter(|i| matches!(i.state, StagedState::Failed { .. }))
+            .count();
         let counters = serde_json::json!({
-            "sent": report.items.len() - failed,
+            "staged": report.items.len() - failed,
             "failed": failed,
         });
         Ok(Outcome::Done(Plan(report), er_dag::Counters(counters)))

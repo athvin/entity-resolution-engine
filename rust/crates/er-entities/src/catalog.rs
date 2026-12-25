@@ -1090,6 +1090,66 @@ indexes:
 "#,
     ),
     (
+        "connection_check",
+        r#"kind: entity
+version: 1
+name: connection_check
+relation: connection_checks
+description: "One request to test an S3 connection, and what the test found (#1848). Only the connector — the dispatcher, the one process whose AWS identity may assume a customer's role — can run an S3 test, so the API writes this row and waits on it while the connector claims it, runs the test and writes the outcome (also recorded as the connection's health). A request nobody claimed while it was fresh is never run late: the caller has stopped waiting and the next test asks again. Rows are short-lived and purged after a day. Not history."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the API when the test is requested."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant that owns the connection; the API reads the outcome back scoped by it."
+  - name: connection_id
+    type: varchar
+    nullable: false
+    references: { relation: connections, column: id }
+    description: "The S3 connection to test."
+  - name: claimed_at
+    type: timestamp
+    description: "When the connector took the request; NULL while it waits."
+  - name: finished_at
+    type: timestamp
+    description: "When the connector wrote the outcome; NULL until then."
+  - name: ok
+    type: boolean
+    description: "Whether the test succeeded; NULL until it finished."
+  - name: detail
+    type: varchar
+    description: "What the test found, in words: the connections module's sentence about the outcome, built from status codes, error classes and the refused action, never a credential or a raw provider body."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "When the test was requested."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: "now()"
+    volatile: true
+    description: "Wall-clock last-write time."
+indexes:
+  # V15: the org-scoped read the API waits on.
+  - name: connection_checks_org
+    columns: [org_id, created_at]
+  # The connector's claim: the oldest unclaimed request.
+  - name: connection_checks_waiting
+    columns: [created_at]
+    where: "claimed_at IS NULL"
+"#,
+    ),
+    (
         "contact_submission",
         r#"kind: entity
 version: 1
@@ -2117,7 +2177,7 @@ columns:
     description: "Propagated trace context."
   - name: structural_fingerprint
     type: varchar
-    description: "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning; a clear or adoption refuses on mismatch (batch-orchestration-design §3.4)."
+    description: "sha256 over the compiled DAG's shape (names, versions, edges, trigger rules), written at planning. The task rows are the accepted topology for readiness and settlement; a new plan or clear still refuses to mix fingerprints (batch-orchestration-design §3.4)."
   - name: policy_hash
     type: varchar
     description: "sha256 over the compiled DAG's per-node policy (retries, backoff, timeout, class, segment); a divergence proceeds with the diff logged."
@@ -2419,6 +2479,91 @@ indexes:
     columns: [org_id, dataset_id, status]
   - name: lead_conversion_applies_by_dataset
     columns: [dataset_id, status]
+"#,
+    ),
+    (
+        "mail_delivery",
+        r#"kind: entity
+version: 1
+name: mail_delivery
+relation: mail_deliveries
+description: "A durable run-report email recorded in the job-settle transaction and sent later by the dispatcher."
+key: [id]
+generate:
+  stores: [postgres]
+  languages: [rust]
+columns:
+  - name: id
+    type: varchar
+    nullable: false
+    description: "UUIDv7, minted by the application."
+  - name: job_id
+    type: varchar
+    nullable: false
+    references: { relation: jobs, column: id }
+    description: "The settled job this report describes."
+  - name: org_id
+    type: varchar
+    nullable: false
+    references: { relation: orgs, column: id }
+    description: "The tenant whose report this is."
+  - name: recipient
+    type: varchar
+    nullable: false
+    description: "Destination email address."
+  - name: template
+    type: varchar
+    nullable: false
+    description: "The mail template used when sending."
+  - name: params
+    type: json
+    nullable: false
+    description: "Exact template parameters recorded at settlement."
+  - name: state
+    type: varchar
+    nullable: false
+    default: "'pending'"
+    accepted_values: [pending, sent, failed]
+    description: "Delivery state; pending rows are retried with backoff."
+  - name: attempt
+    type: bigint
+    nullable: false
+    default: "0"
+    description: "Send attempts claimed."
+  - name: max_attempts
+    type: bigint
+    nullable: false
+    default: "6"
+    description: "Attempts before a retryable failure becomes terminal."
+  - name: next_attempt_at
+    type: timestamp
+    description: "When this row next becomes claimable."
+  - name: error
+    type: varchar
+    description: "Sanitized reason for the latest unsuccessful attempt."
+  - name: sent_at
+    type: timestamp
+    description: "When the transport accepted the message."
+  - name: created_at
+    type: timestamp
+    nullable: false
+    default: now()
+    volatile: true
+    description: "When the settle transaction recorded the report."
+  - name: updated_at
+    type: timestamp
+    nullable: false
+    default: now()
+    volatile: true
+    description: "When the delivery state last changed."
+indexes:
+  - name: mail_deliveries_org_recent
+    columns: [org_id, created_at]
+  - name: mail_deliveries_one_report
+    columns: [job_id, recipient, template]
+    unique: true
+  - name: mail_deliveries_claimable
+    columns: [state, next_attempt_at]
 "#,
     ),
     (
@@ -5672,12 +5817,12 @@ columns:
     nullable: false
     default: "'all_succeeded'"
     accepted_values: [all_succeeded, all_terminal, any_failed]
-    description: "Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority."
+    description: "Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run."
   - name: upstream
     type: json
     nullable: false
     default: "'[]'::jsonb"
-    description: "Upstream task_ids, a UI projection of the compiled edges."
+    description: "Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph."
   - name: teardown
     type: boolean
     nullable: false

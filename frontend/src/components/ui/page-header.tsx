@@ -6,11 +6,10 @@ import { cn } from "@/lib/utils";
  * The top of every app screen: what this place is, in one line why you would
  * be here, and the one thing you most likely came to do.
  *
- * It is the marketing site's section heading brought into the app (design doc
- * §3.3): a mono eyebrow in the brand ink, a title at a scale that reads as the
- * screen's name, and a sentence under it. The eyebrow is for a fact about the
+ * `fact` sits on the title's own line, in the muted ink: something true of the
  * screen right now ("14 waiting", "draft 8, not published"), not a restatement
- * of the title, and is left out when there is no such fact.
+ * of the title, and left out when there is no such fact. It is never a small
+ * capitals label above the title.
  *
  * `actions` wraps under the text on a narrow screen instead of squeezing it.
  * `tabs` is for a tab strip or filter row that switches what the screen
@@ -28,14 +27,14 @@ function present(node: ReactNode): boolean {
 }
 
 export function PageHeader({
-  eyebrow,
+  fact,
   title,
   description,
   actions,
   tabs,
   className,
 }: {
-  eyebrow?: ReactNode;
+  fact?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -45,15 +44,15 @@ export function PageHeader({
   return (
     <header className={cn("flex flex-col gap-4", className)} data-testid="page-header">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {eyebrow !== undefined && (
-            <p className="text-brand-ink font-mono text-[11px] font-medium tracking-[0.14em] uppercase">
-              {eyebrow}
-            </p>
-          )}
-          <h1 className="text-2xl font-medium tracking-tight text-balance lg:text-3xl">{title}</h1>
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-3xl font-normal tracking-tight text-balance lg:text-4xl">
+              {title}
+            </h1>
+            {present(fact) && <p className="text-muted-foreground text-sm">{fact}</p>}
+          </div>
           {description !== undefined && (
-            <p className="text-muted-foreground max-w-prose text-sm lg:text-base">{description}</p>
+            <p className="text-muted-foreground max-w-prose text-sm">{description}</p>
           )}
         </div>
         {present(actions) && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { ClosingCta } from "@/components/marketing/cta";
 import { Faq } from "@/components/marketing/faq";
@@ -6,7 +7,7 @@ import { Hero } from "@/components/marketing/hero";
 import { InteractiveStory } from "@/components/marketing/interactive-story";
 import { StoryChapters } from "@/components/marketing/story-chapters";
 import { StructuredData } from "@/components/marketing/structured-data";
-import { HERO } from "@/components/marketing/content";
+import { COMPANY_DESCRIPTION, HERO } from "@/components/marketing/content";
 import { SHARE_IMAGE } from "@/components/marketing/seo";
 import { MarketingCut } from "@/components/marketing/cut";
 
@@ -69,6 +70,28 @@ function LandingPageContent() {
           <p>
             Keep the source behind every surviving value. Inspect the comparisons behind a match.
             Change a decision without losing its history.
+          </p>
+        </div>
+        <div className="story-close-intro story-close-salesforce">
+          <h2>Find and resolve duplicate Salesforce records.</h2>
+          <p>
+            {COMPANY_DESCRIPTION} Start with{" "}
+            <Link href="/solutions/roles/salesforce-admins" className="article-link">
+              Salesforce duplicate management
+            </Link>
+            , or see each part:{" "}
+            <Link href="/features/data-prep" className="article-link">
+              data prep
+            </Link>
+            ,{" "}
+            <Link href="/features/matching" className="article-link">
+              matching
+            </Link>{" "}
+            and{" "}
+            <Link href="/features/golden-records" className="article-link">
+              golden records
+            </Link>
+            .
           </p>
         </div>
         <Faq />

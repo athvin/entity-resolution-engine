@@ -771,7 +771,7 @@ async fn the_task_ledger_statements_hold_their_contracts() {
     assert_eq!(actions.len(), 6);
     for (idx, action) in &actions[..5] {
         assert_eq!(*action, PassAction::Propagate(TaskState::UpstreamFailed));
-        let target = taskpg::attempt_id(&job.id, dag.nodes[*idx].task_id, 1);
+        let target = taskpg::attempt_id(&job.id, &dag.nodes[*idx].task_id, 1);
         let done =
             er_entities::task_instance::update::propagate(&client, "upstream_failed", &target, 0)
                 .await
@@ -1097,9 +1097,13 @@ async fn the_task_ledger_statements_hold_their_contracts() {
     er_entities::task_instance::update::mark_scheduled(&client, &json!({}), &register1, 0)
         .await
         .unwrap();
-    let control = er_entities::task_instance::update::claim_control(&client, EPOCH)
-        .await
-        .unwrap();
+    let control = er_entities::task_instance::update::claim_control(
+        &client,
+        EPOCH,
+        er_server::result_delivery::PUSH_TASK,
+    )
+    .await
+    .unwrap();
     assert_eq!(control.len(), 1);
     assert_eq!(control[0].id, register1);
     assert_eq!(control[0].state, "running");

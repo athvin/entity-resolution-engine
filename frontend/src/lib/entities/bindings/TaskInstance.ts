@@ -52,9 +52,9 @@ export interface TaskInstance {
   kind: TaskInstanceKind;
   /** Closed state set (§5). restarting and canceling are the write-ahead markers for clear and cancel of a live row. */
   state: TaskInstanceState;
-  /** Copied from the compiled graph at planning so the UI can explain propagation; the graph is the authority. */
+  /** Copied from the compiled graph at planning; readiness evaluates this persisted rule so a later dispatcher cannot change the accepted run. */
   trigger_rule: TaskInstanceTriggerRule;
-  /** Upstream task_ids, a UI projection of the compiled edges. */
+  /** Upstream task_ids in input-pin order. Readiness and compose_input use these persisted edges, not the dispatcher's current compiled graph. */
   upstream: unknown;
   /** Claimable while the job is canceling (finish). */
   teardown: boolean;

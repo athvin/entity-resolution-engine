@@ -1,0 +1,15 @@
+kind: statement
+operation: create
+mode: partial
+description: "Record one run-report email in the settle transaction. The uniqueness key makes a replayed settle or readiness pass idempotent."
+params:
+  - { name: id, type: varchar }
+  - { name: job_id, type: varchar }
+  - { name: org_id, type: varchar }
+  - { name: recipient, type: varchar }
+  - { name: template, type: varchar }
+  - { name: params, type: json }
+returns: entity
+
+scope: internal
+scope_reason: "Internal settle operation; the job establishes the tenant and recipient configuration."

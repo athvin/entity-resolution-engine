@@ -44,12 +44,16 @@ Everything else is gated — see [references/gates.md](references/gates.md).
 | Engine-internal lake relations (non-entity) | `rust/crates/er-schema/src/model.rs` (the S5 registry) |
 | The analyser + emitter + E0xx rules | `rust/crates/er-sql-check/` |
 | The generator + emitters | `rust/crates/er-entity-gen/` |
-| The CLI (`er-entity gen/check/verify/catalog-diff/diff/migrate/erd`) | `rust/crates/er-entity-cli/` |
+| The CLI (`er-entity gen/check/verify/catalog-diff/diff/migrate/erd/index-advice`) | `rust/crates/er-entity-cli/` |
 | The reconciler (differ + planner + ledger, both stores) | `rust/crates/er-entity-diff/` |
+| Index candidate review and benchmark workflow | [references/index-advice.md](references/index-advice.md) |
 | Full design rationale | [references/entity-framework-design.md](references/entity-framework-design.md) |
 
 Everything under the generated directories is owned by `er-entity gen` —
 hand-edits are overwritten, and files gen did not emit fail `check` as orphans.
+Generation preserves the mtimes of byte-identical outputs and writes only real
+changes. Formatter failures are fatal and name the affected output; both `gen`
+and `verify` use the same fallible canonicalization.
 
 ## Making a change: definition first
 
@@ -83,11 +87,23 @@ default, add a missing default, or recreate a history companion/trigger),
 refuses everything else
 with `ERR_SCHEMA_BREAKING`, and writes one `applied` row per statement to that
 store's own `schema_migrations` ledger keyed by the catalog hash (a `verified`
-row marks a new catalog version that found the store current). Where it runs:
-`ensure_schema` at boot and the web-api init container (`public.*`); the start
+row marks a new catalog version that found the store current). Postgres secondary
+indexes have a separate online phase: live definitions come from `pg_index` and
+`pg_get_indexdef`, normalized against the generated `CREATE INDEX` spelling.
+Missing or invalid indexes and same-name definition changes converge; fresh tables
+use ordinary transactional DDL, existing tables use `CREATE/DROP INDEX
+CONCURRENTLY` outside a transaction under the index-build advisory lock. An
+undeclared live index is ahead/operator-owned and is never dropped merely because
+the current catalog omits it. A hand-written migration may approve an exact
+`(relation, name)` removal through `ensure_schema_with_approved_index_removals`;
+constraint-backed and cross-relation collisions are refused. Every applied index
+statement is ledgered. Where it runs:
+`ensure_schema` at boot and the pre-upgrade control-plane hook (`public.*`); the start
 of every lake job, provisioning, and the deploy's `er-server migrate-tenants`
-sweep — one `lake_migrate` job per active **dataset**, falling back to one
-org-level job for an org with no datasets yet, with the outcome cached in
+sweep. A pre-upgrade `--plan` checks every lake read-only; the post-cutover
+apply enqueues one low-priority, idempotent `lake_migrate` job per active
+**dataset**, falling back to one org-level job for an org with no datasets yet,
+deferring busy datasets, with the outcome cached in
 `public.tenant_schema_states`. A "tenant" in these names is an (org, dataset)
 lake position, not an org; see Tenancy below. Stage-materialised lake relations are skipped —
 each run rebuilds them whole. A column the store carries that the catalog does
@@ -110,6 +126,16 @@ changes are breaking. A breaking entity needs a version bump and an exact
 relation `--allow-breaking public.<name>` approval. The self-test proves an
 unapproved removal fails, the exact approval passes, and a shallow checkout
 fetches its missing base.
+
+**Column removal is a two-release deprecation contract.** Release N keeps the
+column in `columns`, adds its name to the entity's `deprecated_columns`, and
+removes every statement reference; E017 fails full and partial analysis on any
+remaining read or write. Release N+1 may remove the deprecated column from
+`columns` and the list without a version bump. The live store retains it as an
+ahead column until the contract phase. A direct removal, or deprecating and
+removing in one revision, remains breaking. The revision gate applies to both
+stores, including stage-owned lake entities rather than only reconciler-owned
+relations.
 
 ## Common workflows
 
@@ -223,10 +249,17 @@ data-only work, or `Contract { after }` for anything that removes or tightens
 — where `after` is the catalog hash of the release that STOPPED READING the
 thing. That is what makes "you cannot contract in the same release that
 expanded" mechanical instead of a convention, and `contract_allowed` refuses a
-boot whose store has history but not that release. `0004_dataset_id_required`
-is the first gated contract and the worked example; getting an older release's
-hash does not need a build at that commit, since `Catalog::load_dir` over a
-`git archive` of its `entities/` reproduces it.
+post-retire command whose store has history but not that release. Normal boots
+and the pre-upgrade hook run only `Safe` entries. After old colours retire,
+`deploy-schema-contract.sh` requires ready web/API and dispatcher pods at the
+new immutable image digest, then `er-server migrate-contract
+--expect-image-digest` rejects any active job or live task on another or unknown
+digest before applying contract entries and validating `NOT VALID` constraints.
+`0013_drop_org_scoped_unique_keys` is the worked gated contract;
+`0004_dataset_id_required` is the expand add/fill and `0015` owns its old
+org-unique drops. Getting an older release's hash does not need a build at that
+commit, since `Catalog::load_dir` over a `git archive` of its `entities/`
+reproduces it.
 
 ## The rules that bite
 

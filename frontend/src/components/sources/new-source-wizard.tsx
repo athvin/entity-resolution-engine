@@ -605,7 +605,7 @@ export function NewSourceWizard({ org, ds }: { org: string; ds: string }) {
           <CardContent className="overflow-x-auto p-4 pt-2">
             <table className="w-full min-w-[28rem] text-sm">
               <thead>
-                <tr className="text-muted-foreground border-b text-left text-xs uppercase">
+                <tr className="text-muted-foreground border-b text-left text-xs">
                   <th className="py-1.5 pr-4 font-medium">Column</th>
                   <th className="py-1.5 pr-4 font-medium">Filled</th>
                   <th className="py-1.5 font-medium">Samples</th>
